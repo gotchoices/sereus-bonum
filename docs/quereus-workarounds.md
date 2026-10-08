@@ -15,9 +15,9 @@ are in one of those, we've given the feedback that helps and we stop poking.
 - Upstream issues: [quereus#30](https://github.com/gotchoices/quereus/issues/30),
   [quereus#31](https://github.com/gotchoices/quereus/issues/31); earlier reports `tmp/quereus-*.md`
 
-**Currently on:** `@quereus/quereus` **4.16.0** · `@quereus/store` 4.16.0 · `@quereus/plugin-indexeddb`
-4.16.0 · `@optimystic/db-*` 0.22.0 · `@serfab/cadre-core` 0.10.0
-**Last reviewed:** 2026-08-21
+**Currently on:** `@quereus/quereus` **4.20.1** · `@quereus/store` 4.20.1 · `@quereus/plugin-indexeddb`
+4.20.1 · `@optimystic/db-*` 1.10.1 · `@serfab/cadre-core` 1.12.0 · `p2p-fret` 1.0.1
+**Last reviewed:** 2026-10-05 (register unchanged since 2026-08-21 — no workaround retired by 4.17–4.20.1)
 
 ---
 

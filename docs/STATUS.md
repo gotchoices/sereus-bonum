@@ -464,6 +464,20 @@ See `docs/quereus-perf.md` (design) + filed upstream reports in `tmp/`.
 - 🔄 quereus-p2p runs **single-node** on latest Sereus (see Track C below). **Multi-node cadre
   management** is the blocker for sharing/distributed and is what work may pause on. Browser bring-up
   feedback filed in `tmp/optimystic-web-browser-incompat.md`.
+- ✅ **Sereus stack 1.x adopted (2026-10-05).** optimystic 0.22→**1.10.1**, cadre-core 0.10→**1.12.0** (pulls
+  `@serfab/quereus-plugin-sereus` 1.12.0), p2p-fret 0.6→**1.0.1**, libp2p 3.3.4→**3.3.11** (+ interface 3.3.0,
+  peer-id 6.0.15), quereus →**4.20.1** (the stack peer-requires ^4.20). Four breaks, all in `production/cadre.ts`:
+  - `StrandConfig.mode: 'bootstrap'` removed → `founder: true` (explicit, since our hand-built row has no
+    provenance and would otherwise derive "joiner") + required `StrandRow.FounderOwnerKey: null`.
+  - Control storage is **party-scoped**: requested as `controlStorageScope(partyId)`, not `'control'`.
+    ⚠ This changes the control IndexedDB name, so an existing p2p install gets a **new peer identity** (and
+    optimystic 1.x's catalog format break means old strand data isn't read either) — re-import on p2p.
+  - The sApp schema parser now **refuses** `create index …` items. Under the old stack they were silently
+    ignored, so **the p2p strand had no secondary indexes**; `innerDDL()` now strips `create` from every item
+    and all 16 indexes apply.
+  - Storage handles join a process-wide cache pool, so a failed start now tears the node down before retry.
+  Verified: p2p boot ~2.6s, books-100 import ~1.0s, ledger == raw SUM, 16 indexes present, persists across
+  reload; quereus-local regression 5/5, e2e 4/4, unit 102, check/build clean. Still single-node.
 
 ### G. Housekeeping
 - ⬜ On building period-close, sync app code to the domain contract: `closed_date`→`closed_through` in

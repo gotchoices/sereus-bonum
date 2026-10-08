@@ -4,11 +4,12 @@
 // IndexedDB storage backend (@optimystic/db-p2p-storage-web) instead of RN leveldb.
 //
 // SCOPE: single node only. Building a multi-node cadre is experimental and on hold
-// (sereus cadre functionality is still in progress). The strand runs in 'bootstrap'
-// mode — schema apply + DML route through the local transactor, so a solo node comes
-// up without waiting on consensus round-trips. Adding remote nodes is future work.
+// (sereus cadre functionality is still in progress). This node is the strand's founder
+// (`founder: true`), so it runs the one-time membership bootstrap itself and never waits
+// on a first sync from peers — a solo node comes up on its own. Adding remote nodes is
+// future work.
 
-import { CadreNode, type CadreNodeConfig, type StrandInstance } from '@serfab/cadre-core';
+import { CadreNode, controlStorageScope, type CadreNodeConfig, type StrandInstance } from '@serfab/cadre-core';
 import { webSockets } from '@libp2p/websockets';
 import {
   IndexedDBRawStorage,
@@ -27,11 +28,15 @@ const STRAND_ID_KEY = 'bonum-strand-id';
 const DB_PREFIX = 'optimystic-';
 
 // StrandDatabase re-wraps the sApp schema in `declare schema App { ... }; apply schema App;`.
-// Our schema.qsql is `create table …;` — convert to `table …;` declarations for the wrapper.
+// Our schema.qsql is plain DDL (`create table …;`, `create index …;`); a declared schema's
+// items take no `create` prefix — `table`, `index`, `unique index`, `view`, `materialized view`,
+// `assertion`. Strip it from every item, not just tables: the parser keeps a `create index` it
+// doesn't model as an ignored placeholder, which older plugin-sereus applied as a silent no-op
+// (the strand ran with NO secondary indexes); ≥1.x refuses the schema instead.
 function innerDDL(sql: string): string {
   return sql
     .split('\n').filter((l) => !l.trim().startsWith('--')).join('\n')
-    .replace(/\bcreate\s+table\b/gi, 'table')
+    .replace(/\bcreate\s+(?=(?:unique\s+)?index\b|table\b|(?:materialized\s+)?view\b|assertion\b)/gi, '')
     .trim();
 }
 const BONUM_SCHEMA_DDL = innerDDL(SCHEMA_QSQL);
@@ -52,7 +57,13 @@ class WebCadreService {
     if (this.strand) return;
     if (this.startPromise) return this.startPromise;
     this.startPromise = this.doStart();
-    try { await this.startPromise; } catch (e) { this.startPromise = null; throw e; }
+    try { await this.startPromise; } catch (e) {
+      // Tear down the half-started node before allowing a retry: cadre ≥1.x registers each
+      // storage handle in a process-wide cache pool, so a leaked node makes every retry fail
+      // with "two caches over one backing store never converge".
+      await this.stop().catch(() => { /* best effort */ });
+      throw e;
+    }
   }
 
   private async openHandle(strandId: string): Promise<OptimysticWebDBHandle> {
@@ -72,8 +83,11 @@ class WebCadreService {
     const strandId = getOrCreate(STRAND_ID_KEY);
     log.data.info(`[Cadre] party=${partyId} strand=${strandId}`);
 
-    // Pre-open control + strand handles — the storage provider callback is sync.
-    const controlHandle = await this.openHandle('control');
+    // Pre-open control + strand handles — the storage provider callback is sync, and cadre
+    // calls it once per scope key. The control database is party-scoped (cadre-core ≥1.x):
+    // its key is `controlStorageScope(partyId)`, not the bare literal 'control' — ask cadre
+    // for it rather than re-deriving the encoding. Strand scope keys are the strand id.
+    const controlHandle = await this.openHandle(controlStorageScope(partyId));
     await this.openHandle(strandId);
     const privateKey = await loadOrCreateBrowserPeerKey(controlHandle);
 
@@ -92,9 +106,13 @@ class WebCadreService {
     await this.node.start();
     log.data.info(`[Cadre] node started, peer=${this.node.peerId?.toString()}`);
 
+    // cadre-core ≥1.x derives founder-ness from `strandRow.FounderOwnerKey` (the publishing
+    // machine's owner key). We hand-build the row rather than publishing it on a control
+    // network, so it carries no provenance (null) — and a null key derives "joiner". Say
+    // so explicitly: the flag wins over the derivation (the documented hand-built-row path).
     this.strand = await this.node.addStrand({
-      mode: 'bootstrap',
-      strandRow: { Id: strandId, MemberPrivateKey: null, Type: 'o' },
+      founder: true,
+      strandRow: { Id: strandId, MemberPrivateKey: null, Type: 'o', FounderOwnerKey: null },
       sAppConfig: { id: SAPP_ID, version: SAPP_VERSION, schema: BONUM_SCHEMA_DDL, signature: '' },
     });
     log.data.info(`[Cadre] strand ready, database=${!!this.strand?.database}`);
