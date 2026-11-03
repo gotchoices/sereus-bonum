@@ -15,9 +15,9 @@ are in one of those, we've given the feedback that helps and we stop poking.
 - Upstream issues: [quereus#30](https://github.com/gotchoices/quereus/issues/30),
   [quereus#31](https://github.com/gotchoices/quereus/issues/31); earlier reports `tmp/quereus-*.md`
 
-**Currently on:** `@quereus/quereus` **4.20.1** · `@quereus/store` 4.20.1 · `@quereus/plugin-indexeddb`
-4.20.1 · `@optimystic/db-*` 1.10.1 · `@serfab/cadre-core` 1.12.0 · `p2p-fret` 1.0.1
-**Last reviewed:** 2026-10-05 (register unchanged since 2026-08-21 — no workaround retired by 4.17–4.20.1)
+**Currently on:** `@quereus/quereus` **4.24.0** · `@quereus/store` 4.24.0 · `@quereus/plugin-indexeddb`
+4.24.0 · `@optimystic/db-*` 1.24.0 · `@serfab/cadre-core` 1.20.0 · `p2p-fret` 1.3.0
+**Last reviewed:** 2026-11-02 — no workaround retired by 4.21–4.24 (see W1 note)
 
 ---
 
@@ -112,6 +112,13 @@ the targeted path's ~490ms. The CTE-join is the best natural form to re-adopt (a
 full-scan fallback for the tail) once the store batches INL seeks. Load-bearing detail: the same set via
 `WHERE txn_id IN (SELECT …)` plans as a semi hash-join that full-scans entry+txn (~20× slower) —
 filed **[quereus#30](https://github.com/gotchoices/quereus/issues/30)** (JOIN, don't `IN`).
+**Update (2026-11-02, 4.24.0):** 4.23 added per-row read latency and 4.24 has IndexedDB declare the `browserIdb`
+cost preset (`firstRowLatencyMs: 1`, `perRowLatencyMs: 0.01`) — the scan-side cost #30 asked for. Plans and timings
+are unchanged for us: the preset prices each nested-loop seek at ~1 ms, while measured IndexedDB point seeks are
+~0.15–0.4 ms, so the `IN` form's outer join still prices hash+scan cheaper (measured: nested-loop 26 ms vs `IN` 144 ms
+for a 70-entry account). The busiest account (1176 txns) is correctly priced — serial seeks really do lose there
+(CTE 727 vs targeted 569 ms) — and still needs batched seeks, which remain gated at 25 ms. The 4.24 notes call the
+presets "categories, not measurements… override them once you have one"; ours are the measurements to send.
 
 ### W2 — Denormalized columns on `entry` (`entity_id`, `date`, `period`)
 **Where:** `schema.qsql`, written by every entry insert.

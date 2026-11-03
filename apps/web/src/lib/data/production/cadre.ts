@@ -106,13 +106,14 @@ class WebCadreService {
     await this.node.start();
     log.data.info(`[Cadre] node started, peer=${this.node.peerId?.toString()}`);
 
-    // cadre-core ≥1.x derives founder-ness from `strandRow.FounderOwnerKey` (the publishing
-    // machine's owner key). We hand-build the row rather than publishing it on a control
-    // network, so it carries no provenance (null) — and a null key derives "joiner". Say
-    // so explicitly: the flag wins over the derivation (the documented hand-built-row path).
+    // cadre-core ≥1.x derives founder-ness from the row's provenance (`FounderOwnerKey` /
+    // `FounderPeerId` — the publishing machine's owner key and peer id). We hand-build the row
+    // rather than publishing it on a control network, so it carries no provenance (null) — and
+    // null derives "joiner". Say so explicitly: the flag wins over the derivation (the
+    // documented hand-built-row path).
     this.strand = await this.node.addStrand({
       founder: true,
-      strandRow: { Id: strandId, MemberPrivateKey: null, Type: 'o', FounderOwnerKey: null },
+      strandRow: { Id: strandId, MemberPrivateKey: null, Type: 'o', FounderOwnerKey: null, FounderPeerId: null },
       sAppConfig: { id: SAPP_ID, version: SAPP_VERSION, schema: BONUM_SCHEMA_DDL, signature: '' },
     });
     log.data.info(`[Cadre] strand ready, database=${!!this.strand?.database}`);

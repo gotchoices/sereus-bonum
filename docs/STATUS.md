@@ -478,6 +478,12 @@ See `docs/quereus-perf.md` (design) + filed upstream reports in `tmp/`.
   - Storage handles join a process-wide cache pool, so a failed start now tears the node down before retry.
   Verified: p2p boot ~2.6s, books-100 import ~1.0s, ledger == raw SUM, 16 indexes present, persists across
   reload; quereus-local regression 5/5, e2e 4/4, unit 102, check/build clean. Still single-node.
+- ✅ **Whole stack → quereus 4.24.0 / optimystic 1.24.0 / cadre-core 1.20.0 / fret 1.3.0 (2026-11-02).** The packages
+  are version-coupled (optimystic 1.24 peer-requires quereus ^4.24; cadre 1.20 needs ^4.23 + optimystic ^1.23), so
+  they move together. One API change: `StrandRow.FounderPeerId` (provenance, `null` for our hand-built row; the
+  explicit `founder: true` still decides). Verified: regression 5/5, e2e 4/4, unit 102, check/build; p2p boot +
+  import + ledger + reload/persist. **No workaround retired** — see the W1 note in `quereus-workarounds.md`
+  (the new `browserIdb` cost preset over-prices IndexedDB seeks relative to our measurements).
 
 ### G. Housekeeping
 - ⬜ On building period-close, sync app code to the domain contract: `closed_date`→`closed_through` in
