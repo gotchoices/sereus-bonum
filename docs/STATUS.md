@@ -368,9 +368,13 @@ See `docs/quereus-perf.md` (design) + filed upstream reports in `tmp/`.
   sign flipped (via `presentBalance` + `NORMAL_BALANCE`), so a credit reads positive on the balance
   sheet (e.g. Opening Balance shows +$30,000, not −$30,000); Retained Earnings unchanged; rows now sum
   to their totals; still balanced.
-- ⚠️ **CORRECTNESS: income statement ignores its date range** — with a 2026 range on pre-2026 data it
-  still shows all-time totals (Net Income == all-time Retained Earnings). The period filter isn't
-  applied to I/E in `getBalanceSheet`'s income-statement path. Verify `startDate`/`endDate` handling.
+- ✅ **CORRECTNESS: income statement honors its date range — verified fixed (2026-11-02).** The reported
+  symptom (a range still showing all-time I/E totals) no longer reproduces: the 2026-08-10 prefix-reader rewrite
+  computes I/E as P(end) − P(start−1). Checked against ledger ground truth on both backends across the forward-MV
+  regime, the backward regime, a single month, and a range starting at the first entry — 0 mismatches
+  (quereus-local, books-wide: 60 I/E accounts × 4 ranges; mock, books-1000: 3 ranges). Now guarded by
+  `economy.spec.ts` › "income statement honors its date range in both prefix regimes" (mutation-checked: fails
+  if I/E reverts to cumulative).
 
 ### E. Storied but unimplemented features
 - ✅ **Multi-unit (08) — DONE end to end (2026-08-11).** Model, storage, import, **and UI**.

@@ -50,6 +50,47 @@ test.describe('quereus-local regression', () => {
     expect(Math.abs(r.running - r.rawSum), 'ledger running balance == raw SUM').toBeLessThan(1);
   });
 
+  // Income statement = P(end) − P(start−1) for INCOME/EXPENSE accounts (A/L/E stay cumulative). The two
+  // ranges hit both prefix-reader regimes in getBalanceSheet: >12 months before the books' horizon reads
+  // the monthly MV forward; within the last year reads current-balance-minus-tail backward. Each account's
+  // period figure must equal a raw SUM of its own entries dated inside the range — not its all-time total
+  // (the old "income statement ignores its date range" bug, STATUS § H).
+  test('income statement honors its date range in both prefix regimes', async ({ page }) => {
+    await waitForProbe(page);
+    const eid = await seedBooks(page, 'books-1000.json'); // 2020-01-01 → 2021-02-23
+
+    const r = await page.evaluate(async (entityId) => {
+      type AB = { accountId: string; accountType: string; balance: number; nativeBalance?: number };
+      const api = (window as unknown as Win).__bonum;
+      const ds = await api.getDataService() as unknown as {
+        getBalanceSheet: (e: string, end?: string, start?: string) => Promise<{ accountBalances: AB[] }>;
+      };
+      const ranges = [['2020-02-01', '2020-03-31'], ['2021-01-01', '2021-01-31']];
+      const out: { range: string; checked: number; bad: string[] }[] = [];
+      for (const [start, end] of ranges) {
+        const bs = await ds.getBalanceSheet(entityId, end, start);
+        const bad: string[] = []; let checked = 0;
+        for (const a of bs.accountBalances) {
+          if (a.accountType !== 'INCOME' && a.accountType !== 'EXPENSE') continue;
+          const truth = Number((await api.rawQuery(
+            `select coalesce(sum(amount), 0) s from entry where account_id = ? and date >= ? and date <= ?`,
+            [a.accountId, start, end],
+          ))[0].s);
+          const got = a.nativeBalance ?? a.balance; // presented sign may be flipped (credit-normal) — compare magnitudes
+          checked++;
+          if (Math.abs(Math.abs(got) - Math.abs(truth)) > 0.5) bad.push(`${a.accountId}: got ${got}, period SUM ${truth}`);
+        }
+        out.push({ range: `${start}..${end}`, checked, bad });
+      }
+      return out;
+    }, eid);
+
+    for (const x of r) {
+      expect(x.checked, `${x.range}: income/expense accounts present`).toBeGreaterThan(0);
+      expect(x.bad, `${x.range}: period figures must equal in-range SUMs`).toEqual([]);
+    }
+  });
+
   test('getLedgerEntries query count is independent of ledger size', async ({ page }) => {
     await waitForProbe(page);
 
