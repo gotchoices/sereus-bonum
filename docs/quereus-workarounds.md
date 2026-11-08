@@ -15,9 +15,10 @@ are in one of those, we've given the feedback that helps and we stop poking.
 - Upstream issues: [quereus#30](https://github.com/gotchoices/quereus/issues/30),
   [quereus#31](https://github.com/gotchoices/quereus/issues/31); earlier reports `tmp/quereus-*.md`
 
-**Currently on:** `@quereus/quereus` **4.24.0** · `@quereus/store` 4.24.0 · `@quereus/plugin-indexeddb`
-4.24.0 · `@optimystic/db-*` 1.24.0 · `@serfab/cadre-core` 1.20.0 · `p2p-fret` 1.3.0
-**Last reviewed:** 2026-11-02 — no workaround retired by 4.21–4.24 (see W1 note)
+**Currently on:** `@quereus/quereus` **5.0.0** · `@quereus/store` 5.0.0 · `@quereus/plugin-indexeddb`
+5.0.0 · `@optimystic/db-*` 1.26.0 · `@serfab/cadre-core` 1.22.0 · `p2p-fret` 1.3.0
+**Last reviewed:** 2026-11-08 — no workaround retired by 4.25–5.0. Open upstream: #30 (tracked under #35), #35, #36, #37;
+#32/#33 fixed in 4.26 but didn't bite our store schema.
 
 ---
 
@@ -140,6 +141,11 @@ scan (292ms) because the range's rows are resolved scattered. The "no range seek
 the real blocker is resolution on large-fraction ranges.
 **Revert test:** the `tripwires.spec.ts` W3 assertion (full-scan+JS vs the `date<=?` range seek); when the
 seek wins, delete the month-bucket regimes.
+**Update (2026-11-02, 4.24.0 — profiled):** the planner's range-vs-scan choice is now *correct* (real crossover
+≈ 7,700 rows; it switches there). What's left is cost: a secondary-index range pays ~0.04 ms/row against a scan's
+0.015, because **the store fetches the data row behind every index hit — there is no index-only read**, even when
+the index holds every selected column (verified with a covering index: identical per-row cost). Revert trigger is
+therefore *covered/index-only reads in the store* — filed [quereus#36](https://github.com/gotchoices/quereus/issues/36).
 
 ### W4 — Full-scan the monthly MV instead of seeking it
 **Where:** `getBalanceSheet` forward regime (`SELECT … FROM ${MONTHLY_MV}` with no WHERE, filtered in JS).
@@ -166,6 +172,10 @@ be a wrong balance.
 `reckoning_units` are the same aggregate-over-a-range shape.
 **Revert test:** when `max(col)` over an indexed column is O(1)-ish (quereus#31 closed), drop the columns and
 query directly. Fails the asymptotic test today — `max(date)` is O(table) — so this one *stays* until #31.
+**Update (2026-11-02, 4.24.0):** `select distinct period … where entity_id = ?` full-scans `entry` (340 ms), but
+the equivalent `… group by period` is answered from the monthly MV (150 ms) — DISTINCT isn't normalized to GROUP BY,
+so it misses MV substitution — filed [quereus#37](https://github.com/gotchoices/quereus/issues/37). Both still lose to
+the 1 ms denormalized read, so `entry_periods` stays.
 
 ### W6 — Cost basis as a second MV measure
 **Where:** `db.ts` — `SUM(COALESCE(value, amount)) AS cost` on both MVs.

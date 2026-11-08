@@ -488,6 +488,12 @@ See `docs/quereus-perf.md` (design) + filed upstream reports in `tmp/`.
   explicit `founder: true` still decides). Verified: regression 5/5, e2e 4/4, unit 102, check/build; p2p boot +
   import + ledger + reload/persist. **No workaround retired** — see the W1 note in `quereus-workarounds.md`
   (the new `browserIdb` cost preset over-prices IndexedDB seeks relative to our measurements).
+- ✅ **Stack → quereus 5.0.0 / optimystic 1.26.0 / cadre-core 1.22.0 (2026-11-08).** Waited for cadre 1.22 (first
+  release accepting quereus ^5) so the stack moved once. No code changes needed. Upstream fixed our #32/#33 (4.26) —
+  no effect on our store queries; #35/#36/#37 are filed as tickets, not yet shipped. Verified: regression 6/6
+  (tripwires unchanged), e2e 4/4, unit 102, check/build; p2p boot + import + ledger + reload/persist. Notable 4.26/5.0
+  fixes we inherit: overlapping statements could lose a write that reported success; `apply schema` reliability;
+  `db.close()` now waits for running statements.
 
 ### G. Housekeeping
 - ⬜ On building period-close, sync app code to the domain contract: `closed_date`→`closed_through` in
