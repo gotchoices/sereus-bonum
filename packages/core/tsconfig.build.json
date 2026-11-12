@@ -1,8 +1,10 @@
 {
   "extends": "./tsconfig.json",
   "compilerOptions": {
-    // The published code must not lean on Node's globals: the core runs in browsers and on phones too.
-    "types": []
+    // Incremental, run with `tsc -b`: when nothing changed it writes nothing, so a `yarn core` from one
+    // dev server doesn't touch dist/ and send every other running dev server into reloads.
+    "incremental": true,
+    "tsBuildInfoFile": "./dist/.tsbuildinfo"
   },
   "exclude": ["src/**/*.test.ts", "src/testing"]
 }

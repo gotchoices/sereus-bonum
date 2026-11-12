@@ -1,9 +1,15 @@
-// Import module types
+// Import module types. A source module (GnuCash, later QuickBooks…) produces ParsedBooks; the generic
+// merge engine (service.ts) consumes it. `guid` fields hold the source's own stable ids, whatever its format
+// calls them (design/specs/domain/import.md § Identity persistence).
+import type { AccountType } from '../model/index.js';
 
 export interface ParsedAccount {
   guid: string;
   name: string;
+  /** The source's own type name, shown to the user (GnuCash: BANK, STOCK, …). */
   type: string;
+  /** Its Bonum type, as the source module maps it. Null for structural nodes (GnuCash ROOT) and unknown types. */
+  accountType: AccountType | null;
   code?: string;
   description?: string;
   parentGuid?: string;
@@ -35,6 +41,8 @@ export interface ParsedEntry {
 }
 
 export interface ParsedBooks {
+  /** Human name of the program the books came from ("GnuCash"), for descriptions and messages. */
+  sourceName?: string;
   accounts: ParsedAccount[];
   transactions: ParsedTransaction[];
   commodities: ParsedCommodity[];
@@ -164,4 +172,19 @@ export function isCompleteAccountPath(path: string): boolean {
   if (!isValidAccountPath(path)) return false;
   // Complete path: at least one segment, no trailing/leading colons
   return !path.startsWith(':') && !path.endsWith(':');
+}
+
+/**
+ * An optional source module: reads one external format and hands over its books with stable source ids.
+ * The merge and mirror rules never depend on which source the books came from.
+ */
+export interface ImportSource {
+  /** Stable id (`gnucash`), as used in a CLI `books.yaml`. */
+  readonly id: string;
+  /** Human name ("GnuCash"). */
+  readonly name: string;
+  /** Lower-case file extensions it reads, with the dot (`.gnucash`). */
+  readonly extensions: readonly string[];
+  /** Parse a whole file. */
+  parse(bytes: Uint8Array): Promise<ParsedBooks>;
 }

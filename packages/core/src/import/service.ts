@@ -1,49 +1,52 @@
-import { parseGnuCashXML } from './gnucash-parser';
 import type {
   ParsedBooks, ParsedAccount, ImportResult, ImportOptions,
-  ResolvedAccount, PreviewTransaction, PreviewEntry, MergePlan,
-} from './types';
-import { getDataService } from '$lib/data';
-import type { AccountGroup, AccountType, Account, Transaction, Entry, Unit, Exchange } from '$lib/data';
-import { log } from '$lib/logger';
-import * as pako from 'pako';
+  ResolvedAccount, PreviewTransaction, PreviewEntry, MergePlan, ImportSource,
+} from './types.js';
+import type { AccountGroup, AccountType, Account, Transaction, Entry, Unit, Exchange, DataService } from '../model/index.js';
+import { log } from '../log/index.js';
 
 /**
  * Import service — parses external books and MERGES them into a target entity.
  * See design/specs/domain/import.md (Merge Model) and web/screens/import.md.
  *
  * Flow (driven by the import screen):
- *   parseFile → buildMergePlan (resolve accounts + classify transactions) → executeMerge.
+ *   parse → buildMergePlan (resolve accounts + classify transactions) → executeMerge.
  * Import is idempotent: re-importing an unchanged source writes nothing.
+ *
+ * The host hands it the data service and the source modules it includes (docs/app-family.md).
  */
+export interface ImportServiceOptions {
+  /** The data service to read and write through (resolved lazily, on first use). */
+  data: () => Promise<DataService>;
+  /** The source formats this app reads. */
+  sources: readonly ImportSource[];
+}
+
 export class ImportService {
+  private readonly data: () => Promise<DataService>;
+  readonly sources: readonly ImportSource[];
+
+  constructor(options: ImportServiceOptions) {
+    this.data = options.data;
+    this.sources = options.sources;
+  }
+
   // ---------------------------------------------------------------------------
   // Parsing
   // ---------------------------------------------------------------------------
 
-  async parseFile(file: File): Promise<ParsedBooks> {
-    const fileName = file.name.toLowerCase();
-    if (fileName.endsWith('.gnucash')) return this.parseGnuCash(file);
-    if (fileName.endsWith('.iif')) throw new Error('QuickBooks IIF import not yet implemented');
-    throw new Error('Unsupported file type');
+  /** The installed source that reads this file name, if any. */
+  sourceFor(fileName: string): ImportSource | undefined {
+    const name = fileName.toLowerCase();
+    return this.sources.find((src) => src.extensions.some((ext) => name.endsWith(ext)));
   }
 
-  private async parseGnuCash(file: File): Promise<ParsedBooks> {
-    log.data.info('[Import] Parsing GnuCash file:', file.name);
-    const header = await this.readFileHeader(file);
-    const isGzipped = header[0] === 0x1f && header[1] === 0x8b;
-    let content: string;
-    if (isGzipped) {
-      const buffer = await file.arrayBuffer();
-      content = new TextDecoder('utf-8').decode(pako.ungzip(new Uint8Array(buffer)));
-    } else {
-      content = await file.text();
-    }
-    return parseGnuCashXML(content);
-  }
-
-  private async readFileHeader(file: File): Promise<Uint8Array> {
-    return new Uint8Array(await file.slice(0, 2).arrayBuffer());
+  /** Parse a whole file with the source that reads its extension. */
+  async parse(fileName: string, bytes: Uint8Array): Promise<ParsedBooks> {
+    const source = this.sourceFor(fileName);
+    if (!source) throw new Error('Unsupported file type');
+    log.data.info(`[Import] Parsing ${source.name} file:`, fileName);
+    return source.parse(bytes);
   }
 
   // ---------------------------------------------------------------------------
@@ -52,14 +55,14 @@ export class ImportService {
 
   /** Create a new entity or return the chosen existing one. */
   async createOrGetEntity(options: ImportOptions, parsed: ParsedBooks): Promise<string> {
-    const ds = await getDataService();
+    const ds = await this.data();
     if (options.entityId) return options.entityId;
     if (!options.entityName) throw new Error('No target entity provided');
     const baseUnit = this.pickBaseUnit(parsed);
     const entity = await ds.createEntity({
       name: options.entityName,
       baseUnit,
-      description: 'Imported from GnuCash',
+      description: `Imported from ${parsed.sourceName ?? 'another program'}`,
       fiscalYearEnd: '12-31',
     });
     log.data.info('[Import] Created entity', entity.id, 'baseUnit', baseUnit);
@@ -93,7 +96,7 @@ export class ImportService {
    * the entity is created only at executeMerge time so a cancelled preview leaves no empty entity.
    */
   async buildMergePlan(parsed: ParsedBooks, targetEntityId: string | null): Promise<MergePlan> {
-    const ds = await getDataService();
+    const ds = await this.data();
     const groups = await ds.getAccountGroups();
     const existingAccounts = targetEntityId ? await ds.getAccounts(targetEntityId) : [];
     const existingTxns = targetEntityId ? await ds.getTransactions(targetEntityId) : [];
@@ -186,8 +189,7 @@ export class ImportService {
         if (isGroupNode(cur)) return { group: groupByName.get(cur.name.toLowerCase()), boundaryGuid: cur.guid };
         cur = parentOf(cur);
       }
-      const type = mapGnuCashType(a.type);
-      return { group: type ? topGroupByType.get(type) : undefined };
+      return { group: a.accountType ? topGroupByType.get(a.accountType) : undefined };
     };
 
     // Nearest strict ancestor (above a, below the group boundary) that is itself an account node.
@@ -272,7 +274,7 @@ export class ImportService {
    * Writes go through a single atomic `DataService.bulkImport` (one BEGIN…COMMIT).
    */
   async executeMerge(plan: MergePlan, transactionsToWrite: PreviewTransaction[]): Promise<ImportResult> {
-    const ds = await getDataService();
+    const ds = await this.data();
     const result: ImportResult = {
       entityId: plan.entityId, accountsCreated: 0, accountsMatched: 0, accountsSkipped: 0,
       transactionsImported: 0, transactionsDuplicate: plan.counts.exists, transactionsReview: [], errors: [],
@@ -415,23 +417,3 @@ export function normalizeAccountGroupsToParent(accounts: Account[], seedGroups?:
   }
 }
 
-/** GnuCash account type → Bonum account type (see domain/import.md). */
-function mapGnuCashType(type: string): AccountType | null {
-  switch (type.toUpperCase()) {
-    case 'BANK': case 'ASSET': case 'CASH': case 'STOCK': case 'MUTUAL': case 'RECEIVABLE':
-      return 'ASSET';
-    case 'CREDIT': case 'LIABILITY': case 'PAYABLE':
-      return 'LIABILITY';
-    case 'EQUITY':
-      return 'EQUITY';
-    case 'INCOME':
-      return 'INCOME';
-    case 'EXPENSE':
-      return 'EXPENSE';
-    default:
-      return null; // ROOT and unknown types are skipped
-  }
-}
-
-// Singleton instance
-export const importService = new ImportService();

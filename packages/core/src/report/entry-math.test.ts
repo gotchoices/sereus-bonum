@@ -2,7 +2,7 @@
 // Spec: design/specs/web/components/transaction-edit.md § Multi-Unit Entries.
 
 import { describe, it, expect } from 'vitest';
-import { completeRow, impliedRate, rateDeviates, rateAckKey } from './entry-math';
+import { completeRow, impliedRate, rateDeviates, rateAckKey } from './entry-math.js';
 
 describe('completeRow — any two fill the third', () => {
   it('quantity × price → value', () => {

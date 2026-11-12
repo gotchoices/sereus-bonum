@@ -1,7 +1,25 @@
+import type { AccountType } from '../../model/index.js';
 import type {
   ParsedBooks, ParsedAccount, ParsedTransaction, ParsedEntry, ParsedCommodity, ParsedRate,
-} from './types';
-import { log } from '$lib/logger';
+} from '../types.js';
+import { log } from '../../log/index.js';
+
+/**
+ * The slice of the DOM the parser reads. A browser's `DOMParser` document and `@xmldom/xmldom`'s both
+ * satisfy it, so the host chooses the parser: the browser keeps its fast native one, Node uses xmldom.
+ */
+export interface XmlNode {
+  readonly nodeType: number;
+}
+export interface XmlElement extends XmlNode {
+  readonly localName: string | null;
+  readonly childNodes: ArrayLike<XmlNode>;
+  readonly textContent: string | null;
+}
+/** Parse XML text and return its document element. Throws on malformed XML. */
+export type ParseXml = (text: string) => XmlElement;
+
+const ELEMENT_NODE = 1;
 
 /**
  * Parse GnuCash XML file.
@@ -13,17 +31,10 @@ import { log } from '$lib/logger';
  *    those map straight onto Bonum's entry amount/value pair.
  *  - the price database becomes reference rates.
  */
-export async function parseGnuCashXML(fileContent: string): Promise<ParsedBooks> {
+export async function parseGnuCashXML(fileContent: string, parseXml: ParseXml): Promise<ParsedBooks> {
   log.data.info('[GnuCash] Starting parse');
 
-  const parser = new DOMParser();
-  const xmlDoc = parser.parseFromString(fileContent, 'text/xml');
-
-  // Check for parse errors
-  const parseError = xmlDoc.querySelector('parsererror');
-  if (parseError) {
-    throw new Error('Invalid XML: ' + parseError.textContent);
-  }
+  const xmlDoc = parseXml(fileContent);
 
   const commodities = parseCommodities(xmlDoc);
   const divisorByUnit = new Map(commodities.map((c) => [c.id, c.displayDivisor]));
@@ -39,7 +50,7 @@ export async function parseGnuCashXML(fileContent: string): Promise<ParsedBooks>
     rates: rates.length,
   });
 
-  return { accounts, transactions, commodities, rates };
+  return { sourceName: 'GnuCash', accounts, transactions, commodities, rates };
 }
 
 // -----------------------------------------------------------------------------
@@ -63,14 +74,14 @@ function unitTypeFor(space: string): ParsedCommodity['unitType'] {
   return 'SECURITY'; // NYSE, NASDAQ, AMEX, ...
 }
 
-function parseCommodities(xmlDoc: Document): ParsedCommodity[] {
-  // A CSS type selector matches by localName across namespaces, so `commodity` picks up both the
+function parseCommodities(xmlDoc: XmlElement): ParsedCommodity[] {
+  // Matching by localName across namespaces picks up both the
   // <gnc:commodity> *definitions* and every <act:commodity> *reference*. Only definitions carry
   // <cmdty:fraction> and <cmdty:name>, so merge by code and let a definition win regardless of the
   // order they appear in the file.
   const byCode = new Map<string, ParsedCommodity>();
 
-  xmlDoc.querySelectorAll('commodity').forEach((node) => {
+  descendants(xmlDoc, 'commodity').forEach((node) => {
     const id = getTextContent(node, 'id');
     const space = getTextContent(node, 'space');
     if (!id || !space || space.toUpperCase() === 'TEMPLATE') return;
@@ -103,9 +114,9 @@ function parseCommodities(xmlDoc: Document): ParsedCommodity[] {
 // Accounts
 // -----------------------------------------------------------------------------
 
-function parseAccounts(xmlDoc: Document): ParsedAccount[] {
+function parseAccounts(xmlDoc: XmlElement): ParsedAccount[] {
   const accounts: ParsedAccount[] = [];
-  const accountNodes = xmlDoc.querySelectorAll('book > account');
+  const accountNodes = descendants(xmlDoc, 'book').flatMap((book) => children(book, 'account'));
 
   accountNodes.forEach((node) => {
     const guid = getTextContent(node, 'id') || '';
@@ -117,16 +128,34 @@ function parseAccounts(xmlDoc: Document): ParsedAccount[] {
     const unitCode = commodityRef(node, 'commodity');
 
     if (guid && name) {
-      accounts.push({ guid, name, type, code, description, parentGuid, unitCode });
+      accounts.push({ guid, name, type, accountType: mapGnuCashType(type), code, description, parentGuid, unitCode });
     }
   });
 
   return accounts;
 }
 
+/** GnuCash account type → Bonum account type (see domain/import.md § Books: Type Mapping). */
+export function mapGnuCashType(type: string): AccountType | null {
+  switch (type.toUpperCase()) {
+    case 'BANK': case 'ASSET': case 'CASH': case 'STOCK': case 'MUTUAL': case 'RECEIVABLE':
+      return 'ASSET';
+    case 'CREDIT': case 'LIABILITY': case 'PAYABLE':
+      return 'LIABILITY';
+    case 'EQUITY':
+      return 'EQUITY';
+    case 'INCOME':
+      return 'INCOME';
+    case 'EXPENSE':
+      return 'EXPENSE';
+    default:
+      return null; // ROOT and unknown types are skipped
+  }
+}
+
 /** Read a `<*:commodity><cmdty:space/><cmdty:id/></*:commodity>` reference as a unit code. */
-function commodityRef(parent: Element, selectors: string): string | undefined {
-  const el = querySelectorAny(parent, selectors);
+function commodityRef(parent: XmlElement, localName: string): string | undefined {
+  const el = child(parent, localName);
   if (!el) return undefined;
   const space = getTextContent(el, 'space');
   const id = getTextContent(el, 'id');
@@ -138,12 +167,12 @@ function commodityRef(parent: Element, selectors: string): string | undefined {
 // -----------------------------------------------------------------------------
 
 function parseTransactions(
-  xmlDoc: Document,
+  xmlDoc: XmlElement,
   unitByAccount: Map<string, string | undefined>,
   divisorByUnit: Map<string, number>,
 ): ParsedTransaction[] {
   const transactions: ParsedTransaction[] = [];
-  const txnNodes = xmlDoc.querySelectorAll('book > transaction');
+  const txnNodes = descendants(xmlDoc, 'book').flatMap((book) => children(book, 'transaction'));
 
   txnNodes.forEach((node) => {
     const guid = getTextContent(node, 'id') || '';
@@ -167,13 +196,13 @@ function parseTransactions(
 }
 
 function parseSplits(
-  txnNode: Element,
+  txnNode: XmlElement,
   valueUnit: string | undefined,
   unitByAccount: Map<string, string | undefined>,
   divisorByUnit: Map<string, number>,
 ): ParsedEntry[] {
   const entries: ParsedEntry[] = [];
-  const splitNodes = txnNode.querySelectorAll('splits split');
+  const splitNodes = descendants(txnNode, 'splits').flatMap((splits) => descendants(splits, 'split'));
   const valueDivisor = (valueUnit && divisorByUnit.get(valueUnit)) || 100;
 
   splitNodes.forEach((node) => {
@@ -226,10 +255,10 @@ export function rationalToSmallestUnit(rational: string, displayDivisor: number)
 // Price database → reference rates
 // -----------------------------------------------------------------------------
 
-function parseRates(xmlDoc: Document): ParsedRate[] {
+function parseRates(xmlDoc: XmlElement): ParsedRate[] {
   const rates: ParsedRate[] = [];
 
-  xmlDoc.querySelectorAll('pricedb price').forEach((node) => {
+  descendants(xmlDoc, 'pricedb').flatMap((db) => descendants(db, 'price')).forEach((node) => {
     const unitA = commodityRef(node, 'commodity');
     const unitB = commodityRef(node, 'currency');
     const value = getTextContent(node, 'value');
@@ -260,30 +289,49 @@ function parseRates(xmlDoc: Document): ParsedRate[] {
 // -----------------------------------------------------------------------------
 
 /**
- * GnuCash XML is namespaced (`act:id`, `cmdty:id`, `split:id`), and a CSS type selector matches by
- * *localName* across namespaces — so a descendant query for `id` inside `<gnc:transaction>` can just
- * as easily return the `<cmdty:id>` buried in `<trn:currency>` as the `<trn:id>` we wanted. Which one
- * wins depends on document order, which is not a contract.
- *
- * So resolve by walking direct children and comparing localName. Order-independent and unambiguous.
+ * GnuCash XML is namespaced (`act:id`, `cmdty:id`, `split:id`), so elements are matched by
+ * *localName*. A descendant search for `id` inside `<gnc:transaction>` could as easily return the
+ * `<cmdty:id>` buried in `<trn:currency>` as the `<trn:id>` we wanted. Which one wins depends on
+ * document order, which is not a contract. So fields are read from direct children only (`child`),
+ * and `descendants` is used only to find the record elements themselves.
  */
-function child(parent: Element, localName: string): Element | undefined {
-  for (const el of parent.children) {
-    if (el.localName === localName) return el;
+function elementChildren(parent: XmlElement): XmlElement[] {
+  const out: XmlElement[] = [];
+  const nodes = parent.childNodes;
+  for (let i = 0; i < nodes.length; i++) {
+    const n = nodes[i];
+    if (n.nodeType === ELEMENT_NODE) out.push(n as XmlElement);
   }
-  return undefined;
+  return out;
+}
+
+function children(parent: XmlElement, localName: string): XmlElement[] {
+  return elementChildren(parent).filter((el) => el.localName === localName);
+}
+
+function child(parent: XmlElement, localName: string): XmlElement | undefined {
+  return elementChildren(parent).find((el) => el.localName === localName);
+}
+
+/** Every element below `root` with this localName, in document order (`root` itself excluded). */
+function descendants(root: XmlElement, localName: string): XmlElement[] {
+  const out: XmlElement[] = [];
+  const stack = elementChildren(root).reverse();
+  while (stack.length) {
+    const el = stack.pop()!;
+    if (el.localName === localName) out.push(el);
+    const kids = elementChildren(el);
+    for (let i = kids.length - 1; i >= 0; i--) stack.push(kids[i]);
+  }
+  return out;
 }
 
 /** Text of a direct child, or of a `"outer inner"` two-level path (e.g. "date-posted date"). */
-function getTextContent(parent: Element, path: string): string | undefined {
-  let el: Element | undefined = parent;
+function getTextContent(parent: XmlElement, path: string): string | undefined {
+  let el: XmlElement | undefined = parent;
   for (const name of path.split(' ')) {
     el = el && child(el, name);
   }
   const text = el?.textContent?.trim();
   return text || undefined;
-}
-
-function querySelectorAny(parent: Element, localName: string): Element | null {
-  return child(parent, localName) ?? null;
 }

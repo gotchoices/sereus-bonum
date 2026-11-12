@@ -564,9 +564,26 @@ Specs: [cli/commands.md](../design/specs/cli/commands.md), [domain/interfaces.md
   copies of `@libp2p/interface`** (3.3.0, plus 3.2.5 nested under `@chainsafe/libp2p-noise` and
   `-yamux`), fixed with a `resolutions` pin like chat's. Gates green: check, unit 102, build, e2e 4/4,
   regression 7/7 (tripwires unchanged), and the p2p smoke, now kept as `scripts/p2p-smoke.mjs`.
-- ⬜ **J2 Pure modules into the core.** The model (`data/types.ts`), report math, a host-configured
-  logger, and the import parser (pure-JS XML in place of `DOMParser`; bytes in, not `File`). Then merge
-  and native dump/restore. `$lib/data` and `$lib/import` become re-exports, so screens don't change.
+- ✅ **J2 Pure modules into the core (2026-11-11).** Moved with `git mv` (history kept), leaving one-line
+  re-export shims at the old `$lib` paths, so no screen changed. Core subpaths: `@bonum/core/model`
+  (the `DataService` interface + domain types), `/report` (convert, entry-math, format, present), `/log`
+  (the leveled logger; the host sets level and sink, and web reads `VITE_LOG_LEVEL`), `/import` (the
+  generic merge engine plus native dump/restore, both taking the `DataService` as an argument), and
+  `/import/gnucash` (the optional source module).
+  - **Source modules:** `ImportSource { id, name, extensions, parse(bytes) }`. The GnuCash module
+    supplies `accountType` and `sourceName`, so the engine has no GnuCash knowledge left.
+  - **Parser:** DOM-neutral (walks `localName` / `childNodes`). The host passes `parseXml`: the
+    browser's native `DOMParser` on web, `@xmldom/xmldom` in Node. A parity run against the old CSS
+    parser was **byte-identical** on Kyle.gnucash (18,414 txns), Loan_Investments (46 commodities,
+    279 prices) and synth, in both browser and Node (xmldom parses Kyle's book in ~5 s).
+  - **The core compiles with no DOM or Node typings.** `src/globals.d.ts` declares only `console`,
+    `performance`, `TextEncoder`/`TextDecoder` and `crypto.randomUUID`.
+  - **Gates:** check 0 errors, unit 22 web + 83 core (the old 102 plus 3 new, including a
+    mutation-checked Node test of the GnuCash source), build, e2e 4/4, regression 7/7, the p2p smoke,
+    and the real UI import of Kyle.gnucash (18,414 txns, 144 accounts, 0 unbalanced). The UI driver
+    `scripts/test-gnucash.mjs` predated the Review & Merge screen and is now updated.
+  - **Dev fix:** the core builds with `tsc -b` (incremental), so `yarn core` writes nothing when nothing
+    changed. Before, every `yarn dev` rewrote `dist/` and reloaded every other running dev server.
 - ⬜ **J3 Engine into the core, behind the host.** `production/{service,db,seed}.ts` take a
   `BonumHost` (`LocalStore` | `StrandStore`). Web supplies IndexedDB for local, and its current cadre
   node as a strand store. Founding and seeding become explicit, never "empty database ⇒ seed".

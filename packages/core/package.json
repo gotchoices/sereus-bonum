@@ -11,19 +11,44 @@
       "types": "./dist/index.d.ts",
       "default": "./dist/index.js"
     },
+    "./model": {
+      "types": "./dist/model/index.d.ts",
+      "default": "./dist/model/index.js"
+    },
+    "./report": {
+      "types": "./dist/report/index.d.ts",
+      "default": "./dist/report/index.js"
+    },
+    "./import": {
+      "types": "./dist/import/index.d.ts",
+      "default": "./dist/import/index.js"
+    },
+    "./import/gnucash": {
+      "types": "./dist/import/gnucash/index.d.ts",
+      "default": "./dist/import/gnucash/index.js"
+    },
+    "./log": {
+      "types": "./dist/log/index.d.ts",
+      "default": "./dist/log/index.js"
+    },
     "./package.json": "./package.json"
   },
   "files": [
     "dist"
   ],
   "scripts": {
-    "build": "tsc -p tsconfig.build.json",
-    "watch": "tsc -p tsconfig.build.json --watch",
+    "build": "tsc -b tsconfig.build.json",
+    "watch": "tsc -b tsconfig.build.json --watch",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "test": "vitest run"
   },
+  "dependencies": {
+    "pako": "^2.1.0"
+  },
   "devDependencies": {
     "@types/node": "^24.0.0",
+    "@types/pako": "^2.0.4",
+    "@xmldom/xmldom": "^0.9.8",
     "typescript": "^5.9.3",
     "vitest": "^4.1.10"
   }

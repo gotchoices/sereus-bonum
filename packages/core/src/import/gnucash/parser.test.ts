@@ -3,7 +3,7 @@
 // multi-unit books were silently corrupted.
 
 import { describe, it, expect } from 'vitest';
-import { unitCodeFor, rationalToSmallestUnit } from './gnucash-parser';
+import { unitCodeFor, rationalToSmallestUnit } from './parser.js';
 
 describe('unitCodeFor', () => {
   it('leaves currencies bare', () => {

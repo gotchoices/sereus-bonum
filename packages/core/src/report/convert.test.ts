@@ -4,9 +4,9 @@ import { describe, it, expect } from 'vitest';
 import {
   buildRateTable, findConversion, convertAmount, convertBalance, divisorLookup,
   multiplyRates, invertRate, reduce, rateToNumber, valueReport,
-} from './convert';
-import type { NativeAccountBalance } from './convert';
-import type { Exchange } from '$lib/data';
+} from './convert.js';
+import type { NativeAccountBalance } from './convert.js';
+import type { Exchange } from '../model/index.js';
 
 const rate = (
   unitA: string, unitB: string, num: number, den: number, date: string,

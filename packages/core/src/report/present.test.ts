@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { presentBalance, varianceOf, formatVariance } from './present';
+import { presentBalance, varianceOf, formatVariance } from './present.js';
 
 // A deterministic currency stub (cents → "$x.xx") so formatVariance stays locale/DOM-independent.
 const fmt = (amount: number) => `$${(amount / 100).toFixed(2)}`;

@@ -1680,13 +1680,6 @@ __metadata:
   languageName: node
   linkType: hard
 
-"@types/pako@npm:^2.0.4":
-  version: 2.0.4
-  resolution: "@types/pako@npm:2.0.4"
-  checksum: 10c0/5765bf8bc7e77ee141c454118f03e544b8f6cb51eb257d82dc5830feeab8cd00818af3a1eabefdfbe8dd3ae9916ed5403937bf1031a0ee51deea27fdf4dccdfb
-  languageName: node
-  linkType: hard
-
 "@types/readable-stream@npm:^4":
   version: 4.0.24
   resolution: "@types/readable-stream@npm:4.0.24"
@@ -3188,13 +3181,6 @@ __metadata:
   languageName: node
   linkType: hard
 
-"pako@npm:^2.1.0":
-  version: 2.1.0
-  resolution: "pako@npm:2.1.0"
-  checksum: 10c0/8e8646581410654b50eb22a5dfd71159cae98145bd5086c9a7a816ec0370b5f72b4648d08674624b3870a521e6a3daffd6c2f7bc00fdefc7063c9d8232ff5116
-  languageName: node
-  linkType: hard
-
 "path-scurry@npm:^2.0.0":
   version: 2.0.1
   resolution: "path-scurry@npm:2.0.1"
@@ -4144,7 +4130,6 @@ __metadata:
     "@sveltejs/adapter-auto": "npm:^3.0.0"
     "@sveltejs/kit": "npm:^2.0.0"
     "@sveltejs/vite-plugin-svelte": "npm:^4.0.0"
-    "@types/pako": "npm:^2.0.4"
     "@types/readable-stream": "npm:^4"
     "@types/sql.js": "npm:^1.4.9"
     ai: "npm:^5.0.113"
@@ -4152,7 +4137,6 @@ __metadata:
     libp2p: "npm:3.3.11"
     lucide-svelte: "npm:^0.562.0"
     p2p-fret: "npm:^1.3.0"
-    pako: "npm:^2.1.0"
     playwright: "npm:^1.61.1"
     readable-stream: "npm:^4.5.2"
     sql.js: "npm:^1.11.0"

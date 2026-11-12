@@ -115,6 +115,7 @@ What an app supplies to create the model:
 ```ts
 interface BonumHost {
   store: LocalStore | StrandStore;
+  parseXml: ParseXml;                  // XML for source modules: browser DOMParser; @xmldom/xmldom in Node
   slot(name: SlotName): DurableSlot;   // device-local state: chosen entity, last sync, …
   log?: LogSink;
 }

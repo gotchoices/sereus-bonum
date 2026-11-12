@@ -1,8 +1,8 @@
 // Tier-1 unit tests for unit-aware formatting (design/specs/domain/units.md § Amounts & Display).
 
 import { describe, it, expect } from 'vitest';
-import { formatAmount, formatRate, decimalsFor, unitLookup, formatForInput } from './format';
-import type { Unit } from '$lib/data';
+import { formatAmount, formatRate, decimalsFor, unitLookup, formatForInput } from './format.js';
+import type { Unit } from '../model/index.js';
 
 const USD: Unit = { code: 'USD', name: 'US Dollar', symbol: '$', unitType: 'FIAT', displayDivisor: 100 };
 const JPY: Unit = { code: 'JPY', name: 'Yen', symbol: '¥', unitType: 'FIAT', displayDivisor: 1 };

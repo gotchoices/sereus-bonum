@@ -16,33 +16,23 @@ try {
   await page.setInputFiles('input[type=file]', file);
   await page.waitForTimeout(300);
   await page.click('button.btn-primary'); // Next → processFile → mapping
-  // Wait for mapping screen.
-  await page.waitForSelector('.mapping-row', { timeout: 60000 });
-  await page.waitForTimeout(500);
+  // Review & Merge: the plan's summary counts.
+  await page.waitForSelector('.summary-stats', { timeout: 120000 });
+  await page.waitForTimeout(300);
+  const stats = await page.evaluate(() => Object.fromEntries(
+    [...document.querySelectorAll('.summary-stats .stat-item')].map((el) => [
+      el.querySelector('.stat-label')?.textContent?.trim(), el.querySelector('.stat-value')?.textContent?.trim(),
+    ]),
+  ));
+  console.log('PLAN ' + JSON.stringify(stats));
 
-  // Capture mapping stats + sample rows (source path vs target group).
-  const stats = await page.evaluate(() => {
-    const rows = [...document.querySelectorAll('.mapping-row')];
-    const resolvedCount = document.querySelector('.stat-value.resolved, .summary-stats')?.textContent || '';
-    const sample = rows.slice(0, 25).map((r) => ({
-      source: r.querySelector('.col-source')?.getAttribute('title')?.split('\n')[0] || r.querySelector('.account-name')?.textContent?.trim(),
-      targetGroup: r.querySelector('.col-target-group')?.textContent?.trim(),
-      targetAccount: r.querySelector('.col-target-account')?.textContent?.trim(),
-      status: r.querySelector('.resolution-icon')?.textContent?.trim(),
-    }));
-    return { total: rows.length, resolvedText: resolvedCount.replace(/\s+/g, ' ').trim(), sample };
-  });
-  console.log(`MAPPINGS total=${stats.total}  ${stats.resolvedText}`);
-  console.log('SAMPLE (source path → target group : target account [status]):');
-  for (const s of stats.sample) console.log(`  ${s.source}  →  ${s.targetGroup} : ${s.targetAccount}  [${s.status}]`);
-
-  // Try to import.
+  // Merge.
   const importBtn = page.locator('.dialog-footer button.btn-primary');
   const disabled = await importBtn.isDisabled();
-  console.log(`\nIMPORT button disabled=${disabled}`);
+  console.log(`IMPORT button disabled=${disabled}`);
   if (!disabled) {
     await importBtn.click();
-    // Import of 17k txns can take a while; poll for error or navigation.
+    // Import of 17k txns can take a while; poll for an error or the navigation to the entity.
     let outcome = '(pending)';
     for (let i = 0; i < 150; i++) {
       await page.waitForTimeout(2000);
@@ -54,6 +44,22 @@ try {
       if (!state.path.startsWith('/import')) { outcome = 'SUCCESS → navigated to ' + state.path; break; }
     }
     console.log(`IMPORT result: ${outcome}`);
+    if (outcome.startsWith('SUCCESS')) {
+      const entityId = outcome.split('/entities/')[1]?.split(/[?/]/)[0];
+      // The books as written: counts, and balanced transactions (every txn's entries sum to zero).
+      const books = await page.evaluate(async (eid) => {
+        const api = window.__bonum;
+        if (!api) return 'no dev probe (window.__bonum)';
+        const q = async (sql, p) => (await api.rawQuery(sql, p))[0];
+        return {
+          accounts: Number((await q('select count(*) c from account where entity_id = ?', [eid])).c),
+          transactions: Number((await q('select count(*) c from txn where entity_id = ?', [eid])).c),
+          entries: Number((await q('select count(*) c from entry where entity_id = ?', [eid])).c),
+          unbalancedTxns: Number((await q('select count(*) c from (select txn_id from entry where entity_id = ? group by txn_id having sum(coalesce(value, amount)) <> 0)', [eid])).c),
+        };
+      }, entityId);
+      console.log('BOOKS ' + JSON.stringify(books));
+    }
   }
   await page.screenshot({ path: 'gnucash.png', fullPage: false });
 } catch (e) {
