@@ -54,6 +54,8 @@ the books remain on your other devices.
 | `keys/` | Node identity and owner keys (mode 0600). Anyone holding them can act as you |
 | `data/` | The books: a LevelDB database (`local`) or block storage per scope (`strand`) |
 | `backups/` | Snapshots written by `backup` |
+| `state.json` | Paused books and each book's last sync |
+| `lock` | Present while a `bonum` process has the books open (holds its pid). A lock whose process is gone is taken over |
 
 ## Commands
 
@@ -101,8 +103,8 @@ books:
 - Per book it prints `book  entity  created  updated  deleted  unchanged  incomplete  ms`.
 - **Incomplete** transactions (an unresolved account, for example) are not guessed at. They are counted,
   left unwritten, and finished later in the web app's import review. Exit code 3 says some were left.
-- A first sync of a book whose accounts can't all be resolved automatically stops and asks you to map
-  it once in the web app. Later syncs reuse that mapping.
+- Accounts are resolved automatically, as the web import does: by stored source identity, then by name,
+  else created under the group the source's account type maps to. Later syncs find them by identity.
 - A GnuCash file that is locked (GnuCash has it open) is read anyway. A file mid-save is detected
   and retried.
 

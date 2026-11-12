@@ -1,0 +1,29 @@
+{
+  "name": "bonum-cli",
+  "version": "0.0.0",
+  "private": true,
+  "description": "bonum: Bonum's command-line client (sync from GnuCash, SQL, reports, backups). See design/specs/cli/commands.md.",
+  "type": "module",
+  "bin": {
+    "bonum": "./dist/bonum.js"
+  },
+  "scripts": {
+    "build": "tsc -b tsconfig.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "tsc -b tsconfig.json && vitest run"
+  },
+  "dependencies": {
+    "@bonum/core": "workspace:*",
+    "@quereus/isolation": "5.4.0",
+    "@quereus/plugin-leveldb": "5.4.0",
+    "@quereus/quereus": "5.4.0",
+    "@quereus/store": "5.4.0",
+    "@xmldom/xmldom": "^0.9.8",
+    "yaml": "^2.6.0"
+  },
+  "devDependencies": {
+    "@types/node": "^24.0.0",
+    "typescript": "^5.9.3",
+    "vitest": "^4.1.10"
+  }
+}

@@ -8,6 +8,7 @@
     "dev:quereus": "yarn core && VITE_BACKEND=quereus-local vite dev",
     "dev:p2p": "yarn core && VITE_BACKEND=quereus-p2p vite dev",
     "dev:mock": "yarn core && VITE_BACKEND=mock vite dev",
+    "dev_loop": "scripts/dev-loop.sh",
     "build": "yarn core && vite build",
     "preview": "vite preview",
     "check": "yarn core && svelte-kit sync && svelte-check --tsconfig ./tsconfig.json",

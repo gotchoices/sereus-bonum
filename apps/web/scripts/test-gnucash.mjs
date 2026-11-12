@@ -1,6 +1,10 @@
 // Drive the GnuCash import flow to reproduce mapping + import issues.
-// Usage: node scripts/test-gnucash.mjs <file.gnucash> [baseUrl] [--stale]
+// Usage: node scripts/test-gnucash.mjs <file.gnucash> [baseUrl] [--stale] [--dump=<out.json>]
+//   --dump writes the imported books' balance sheets and an income statement (per account path, presented
+//   sign, decimal) for comparing with `bonum report` (the CLI parity check, docs/STATUS.md § J4).
 import { chromium } from 'playwright';
+import { writeFileSync } from 'node:fs';
+const dumpArg = process.argv.find((a) => a.startsWith('--dump='))?.slice('--dump='.length);
 
 const file = process.argv[2] || '../../tmp/Kyle.gnucash';
 const base = process.argv[3] || 'http://localhost:5090';
@@ -59,6 +63,28 @@ try {
         };
       }, entityId);
       console.log('BOOKS ' + JSON.stringify(books));
+      if (dumpArg) {
+        const reports = await page.evaluate(async (eid) => {
+          const ds = await window.__bonum.getDataService();
+          const groups = new Map((await ds.getAccountGroups()).map((g) => [g.id, g.name]));
+          const accounts = await ds.getAccounts(eid);
+          const byId = new Map(accounts.map((a) => [a.id, a]));
+          const pathOf = (id) => { const a = byId.get(id); return a.parentId && byId.has(a.parentId) ? `${pathOf(a.parentId)} : ${a.name}` : `${groups.get(a.accountGroupId) ?? '?'} : ${a.name}`; };
+          const units = new Map((await ds.getUnits()).map((u) => [u.code, u.displayDivisor]));
+          const credit = new Set(['LIABILITY', 'EQUITY', 'INCOME']);
+          const rows = (bs, types) => bs.accountBalances.filter((a) => types.includes(a.accountType)).map((a) => ({
+            type: a.accountType, account: pathOf(a.accountId), unit: a.unit,
+            balance: ((credit.has(a.accountType) ? -a.balance : a.balance) / (units.get(a.unit) ?? 100) || 0)
+              .toFixed(Math.round(Math.log10(units.get(a.unit) ?? 100))),
+          }));
+          const out = {};
+          for (const asOf of ['2020-06-30', '2025-12-31', '2026-12-31']) out[`bs ${asOf}`] = rows(await ds.getBalanceSheet(eid, asOf), ['ASSET', 'LIABILITY', 'EQUITY']);
+          out['income 2025'] = rows(await ds.getBalanceSheet(eid, '2025-12-31', '2025-01-01'), ['INCOME', 'EXPENSE']);
+          return out;
+        }, entityId);
+        writeFileSync(dumpArg, JSON.stringify(reports, null, 1));
+        console.log(`DUMP ${dumpArg}`);
+      }
     }
   }
   await page.screenshot({ path: 'gnucash.png', fullPage: false });

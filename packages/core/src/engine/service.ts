@@ -466,7 +466,7 @@ export class QuereusDataService implements DataService {
     // DISTINCT only when the entry join can repeat a txn (one row per matching leg). Without the join
     // the select list holds the primary key, so DISTINCT is a no-op — but it still sits between the scan
     // and the LIMIT, which withholds Quereus's bounded index walk (≥5.4: "latest N" 9 ms vs ~250 ms).
-    const cols = 't.id, t.entity_id, t.date, t.memo, t.reference, t.value_unit, t.created_at, t.updated_at';
+    const cols = 't.id, t.entity_id, t.date, t.memo, t.reference, t.value_unit, t.source_id, t.created_at, t.updated_at';
     let sql = options?.accountId ? `SELECT DISTINCT ${cols} FROM txn t` : `SELECT ${cols} FROM txn t`;
     const params: SqlValue[] = [entityId];
     const conds = ['t.entity_id = ?'];

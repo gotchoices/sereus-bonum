@@ -3,11 +3,13 @@ import type { Database } from '@quereus/quereus';
 
 /**
  * A Quereus store plugin's default export (`@quereus/plugin-indexeddb/plugin`, `@quereus/plugin-leveldb/plugin`):
- * registers nothing itself, returns the store vtab module for the engine to register.
+ * registers nothing itself, returns the store vtab module for the engine to register (IndexedDB's resolves
+ * asynchronously, LevelDB's returns at once).
  */
-export type StorePlugin = (db: Database, config: Record<string, unknown>) => Promise<{
+export type StorePlugin = (db: Database, config: Record<string, unknown>) => StoreRegistrations | Promise<StoreRegistrations>;
+export interface StoreRegistrations {
   vtables: { name: string; module: unknown; auxData?: unknown }[];
-}>;
+}
 
 /** Books on this device only, in a Quereus store (IndexedDB in the browser, LevelDB in Node). */
 export interface LocalStore {

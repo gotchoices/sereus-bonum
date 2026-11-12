@@ -1,15 +1,17 @@
 {
   "name": "bonum",
   "private": true,
-  "description": "Bonum app family. Workspace root for packages/* (apps/cli and test/stack join when they exist); apps/web is not a member (docs/app-family.md).",
+  "description": "Bonum app family. Workspace root for packages/* and apps/cli (test/stack joins when it exists); apps/web is not a member (docs/app-family.md).",
   "packageManager": "yarn@4.3.1",
   "type": "module",
   "workspaces": [
-    "packages/*"
+    "packages/*",
+    "apps/cli"
   ],
   "scripts": {
     "build": "yarn workspaces foreach --all --topological run build",
     "test": "yarn workspaces foreach --all run test",
-    "typecheck": "yarn workspaces foreach --all run typecheck"
+    "typecheck": "yarn workspaces foreach --all run typecheck",
+    "cli": "yarn workspace @bonum/core build && yarn workspace bonum-cli build && node apps/cli/dist/bonum.js"
   }
 }

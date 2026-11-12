@@ -5,7 +5,7 @@ __metadata:
   version: 8
   cacheKey: 10c0
 
-"@bonum/core@workspace:packages/core":
+"@bonum/core@workspace:*, @bonum/core@workspace:packages/core":
   version: 0.0.0-use.local
   resolution: "@bonum/core@workspace:packages/core"
   dependencies:
@@ -84,7 +84,34 @@ __metadata:
   languageName: node
   linkType: hard
 
-"@quereus/quereus@npm:5.4.0":
+"@quereus/isolation@npm:5.4.0, @quereus/isolation@npm:^5.4.0":
+  version: 5.4.0
+  resolution: "@quereus/isolation@npm:5.4.0"
+  dependencies:
+    "@quereus/quereus": "npm:^5.4.0"
+  peerDependencies:
+    "@quereus/quereus": ^5.4.0
+  checksum: 10c0/433e8932c99e3123aac9f1a173bd5d40c68de407526b5ed6b7b26e28830faf7e2c60a470f0a7f81673f7e4aad4ca7808d3157bf76decde82cdcff5e17bf239c6
+  languageName: node
+  linkType: hard
+
+"@quereus/plugin-leveldb@npm:5.4.0":
+  version: 5.4.0
+  resolution: "@quereus/plugin-leveldb@npm:5.4.0"
+  dependencies:
+    "@quereus/quereus": "npm:^5.4.0"
+    "@quereus/store": "npm:^5.4.0"
+    abstract-level: "npm:^3.1.0"
+    classic-level: "npm:^3.0.0"
+  peerDependencies:
+    "@quereus/isolation": ^5.4.0
+    "@quereus/quereus": ^5.4.0
+    "@quereus/store": ^5.4.0
+  checksum: 10c0/f808fca72fa78372484d74004261cdea0ffc74af63e7104c82437378965059ac2388c48a746efc4e19df0d935eda546c69e65570eb03ff5eae201faf2aee5ea9
+  languageName: node
+  linkType: hard
+
+"@quereus/quereus@npm:5.4.0, @quereus/quereus@npm:^5.4.0":
   version: 5.4.0
   resolution: "@quereus/quereus@npm:5.4.0"
   dependencies:
@@ -95,6 +122,19 @@ __metadata:
     temporal-polyfill: "npm:^0.3.0"
     uint8arrays: "npm:^6.1.1"
   checksum: 10c0/2bf5ae263a30593aa7ececbe542b5624006adf8cff5aa44176e789ac608f21aa9440c0591cf7dee8772ed6a7937ec36f1ae2bb1844a54cc82220acab6dff9376
+  languageName: node
+  linkType: hard
+
+"@quereus/store@npm:5.4.0, @quereus/store@npm:^5.4.0":
+  version: 5.4.0
+  resolution: "@quereus/store@npm:5.4.0"
+  dependencies:
+    "@quereus/isolation": "npm:^5.4.0"
+    "@quereus/quereus": "npm:^5.4.0"
+  peerDependencies:
+    "@quereus/isolation": ^5.4.0
+    "@quereus/quereus": ^5.4.0
+  checksum: 10c0/32425c758ac5c58afbe570d307e8714fc5423403f251570af89cfe6050fbbe94e625f36a12fa3fc8bc39a15bef8b0a9d095b838ec165a52f6432ae61aba8b477
   languageName: node
   linkType: hard
 
@@ -373,6 +413,20 @@ __metadata:
   languageName: node
   linkType: hard
 
+"abstract-level@npm:^3.1.0":
+  version: 3.1.1
+  resolution: "abstract-level@npm:3.1.1"
+  dependencies:
+    buffer: "npm:^6.0.3"
+    is-buffer: "npm:^2.0.5"
+    level-supports: "npm:^6.2.0"
+    level-transcoder: "npm:^1.0.1"
+    maybe-combine-errors: "npm:^1.0.0"
+    module-error: "npm:^1.0.1"
+  checksum: 10c0/c87554397f39e90a74121c225ee46cfe83f0af3317ffd29a385f8425b3273b1aa026f3d54dd1eaa9366ced74d625832efb3a56f9cb0c1ae21a0b865ceebf2292
+  languageName: node
+  linkType: hard
+
 "assertion-error@npm:^2.0.1":
   version: 2.0.1
   resolution: "assertion-error@npm:2.0.1"
@@ -380,11 +434,47 @@ __metadata:
   languageName: node
   linkType: hard
 
+"base64-js@npm:^1.3.1":
+  version: 1.5.1
+  resolution: "base64-js@npm:1.5.1"
+  checksum: 10c0/f23823513b63173a001030fae4f2dabe283b99a9d324ade3ad3d148e218134676f1ee8568c877cd79ec1c53158dcf2d2ba527a97c606618928ba99dd930102bf
+  languageName: node
+  linkType: hard
+
+"bonum-cli@workspace:apps/cli":
+  version: 0.0.0-use.local
+  resolution: "bonum-cli@workspace:apps/cli"
+  dependencies:
+    "@bonum/core": "workspace:*"
+    "@quereus/isolation": "npm:5.4.0"
+    "@quereus/plugin-leveldb": "npm:5.4.0"
+    "@quereus/quereus": "npm:5.4.0"
+    "@quereus/store": "npm:5.4.0"
+    "@types/node": "npm:^24.0.0"
+    "@xmldom/xmldom": "npm:^0.9.8"
+    typescript: "npm:^5.9.3"
+    vitest: "npm:^4.1.10"
+    yaml: "npm:^2.6.0"
+  bin:
+    bonum: ./dist/bonum.js
+  languageName: unknown
+  linkType: soft
+
 "bonum@workspace:.":
   version: 0.0.0-use.local
   resolution: "bonum@workspace:."
   languageName: unknown
   linkType: soft
+
+"buffer@npm:^6.0.3":
+  version: 6.0.3
+  resolution: "buffer@npm:6.0.3"
+  dependencies:
+    base64-js: "npm:^1.3.1"
+    ieee754: "npm:^1.2.1"
+  checksum: 10c0/2a905fbbcde73cc5d8bd18d1caa23715d5f83a5935867c2329f0ac06104204ba7947be098fe1317fbd8830e26090ff8e764f08cd14fefc977bb248c3487bcbd0
+  languageName: node
+  linkType: hard
 
 "chai@npm:^6.2.2":
   version: 6.3.0
@@ -397,6 +487,19 @@ __metadata:
   version: 3.0.0
   resolution: "chownr@npm:3.0.0"
   checksum: 10c0/43925b87700f7e3893296c8e9c56cc58f926411cce3a6e5898136daaf08f08b9a8eb76d37d3267e707d0dcc17aed2e2ebdf5848c0c3ce95cf910a919935c1b10
+  languageName: node
+  linkType: hard
+
+"classic-level@npm:^3.0.0":
+  version: 3.0.0
+  resolution: "classic-level@npm:3.0.0"
+  dependencies:
+    abstract-level: "npm:^3.1.0"
+    module-error: "npm:^1.0.1"
+    napi-macros: "npm:^2.2.2"
+    node-gyp: "npm:latest"
+    node-gyp-build: "npm:^4.3.0"
+  checksum: 10c0/124107929ae19115cff2050ca85869143d9554578863aeee06c445c39e736a3b5b7ef955d8e786193d5db332f8f4d9ba765b242db1523e19378a77346463522e
   languageName: node
   linkType: hard
 
@@ -508,6 +611,13 @@ __metadata:
   languageName: node
   linkType: hard
 
+"ieee754@npm:^1.2.1":
+  version: 1.2.1
+  resolution: "ieee754@npm:1.2.1"
+  checksum: 10c0/b0782ef5e0935b9f12883a2e2aa37baa75da6e66ce6515c168697b42160807d9330de9a32ec1ed73149aea02e0d822e572bca6f1e22bdcbd2149e13b050b17bb
+  languageName: node
+  linkType: hard
+
 "inheritree@npm:^1.0.1":
   version: 1.0.1
   resolution: "inheritree@npm:1.0.1"
@@ -515,10 +625,34 @@ __metadata:
   languageName: node
   linkType: hard
 
+"is-buffer@npm:^2.0.5":
+  version: 2.0.5
+  resolution: "is-buffer@npm:2.0.5"
+  checksum: 10c0/e603f6fced83cf94c53399cff3bda1a9f08e391b872b64a73793b0928be3e5f047f2bcece230edb7632eaea2acdbfcb56c23b33d8a20c820023b230f1485679a
+  languageName: node
+  linkType: hard
+
 "isexe@npm:^4.0.0":
   version: 4.0.0
   resolution: "isexe@npm:4.0.0"
   checksum: 10c0/5884815115bceac452877659a9c7726382531592f43dc29e5d48b7c4100661aed54018cb90bd36cb2eaeba521092570769167acbb95c18d39afdccbcca06c5ce
+  languageName: node
+  linkType: hard
+
+"level-supports@npm:^6.2.0":
+  version: 6.2.0
+  resolution: "level-supports@npm:6.2.0"
+  checksum: 10c0/764d23a037a44b4a8989cf6ebc590ce129e411dba852ccedfe09da1db3bc3dc330d3c43529d0c61748d90597b2e55381811ee2c49b216f2226e7c4789de4b6dc
+  languageName: node
+  linkType: hard
+
+"level-transcoder@npm:^1.0.1":
+  version: 1.0.1
+  resolution: "level-transcoder@npm:1.0.1"
+  dependencies:
+    buffer: "npm:^6.0.3"
+    module-error: "npm:^1.0.1"
+  checksum: 10c0/25936330676325f22c5143aff5c7fe3f1db156db99f9efb07a2642045c2c6ee565fcbfccbadc0600b3abf8bbe595632cacc3dd334009214069d1857daa57987e
   languageName: node
   linkType: hard
 
@@ -651,6 +785,13 @@ __metadata:
   languageName: node
   linkType: hard
 
+"maybe-combine-errors@npm:^1.0.0":
+  version: 1.0.0
+  resolution: "maybe-combine-errors@npm:1.0.0"
+  checksum: 10c0/6c9be3750ae912f5083346eab8fb4f688a3781a1254f9002040d54fd6aa18d6f5a3ad3089f1ca27986a0e5d8694449b2487c75920c9549736c617332df782bca
+  languageName: node
+  linkType: hard
+
 "minipass@npm:^7.0.4, minipass@npm:^7.1.2":
   version: 7.1.3
   resolution: "minipass@npm:7.1.3"
@@ -674,6 +815,13 @@ __metadata:
   languageName: node
   linkType: hard
 
+"module-error@npm:^1.0.1":
+  version: 1.0.2
+  resolution: "module-error@npm:1.0.2"
+  checksum: 10c0/584a43a1bb2720c6c6c771e257a308af4f042a17c17b1472a2c855130a1ad93ba516a82ae7ac2ce2d03062e521cc53c03ec0ce153795d895312d7747fb3bb99b
+  languageName: node
+  linkType: hard
+
 "ms@npm:^2.1.3":
   version: 2.1.3
   resolution: "ms@npm:2.1.3"
@@ -694,6 +842,24 @@ __metadata:
   bin:
     nanoid: bin/nanoid.cjs
   checksum: 10c0/856e8bf3bddb959d65997bd94908be030dbc5e6ed88fb3af2a638e51d1938f4d4f454c7c7231aba340775224f88b8cfd3ce1693c70471bfd05f5b6a2227c0c1e
+  languageName: node
+  linkType: hard
+
+"napi-macros@npm:^2.2.2":
+  version: 2.2.2
+  resolution: "napi-macros@npm:2.2.2"
+  checksum: 10c0/cc85daaf82a4f585d30561047cef0f3e702be769b5cf2ffadc6242bc5a1033f6b8269012e54178baf66f022bd18aa9ebb619f1b530cc19c1f9b96f9689affd50
+  languageName: node
+  linkType: hard
+
+"node-gyp-build@npm:^4.3.0":
+  version: 4.8.4
+  resolution: "node-gyp-build@npm:4.8.4"
+  bin:
+    node-gyp-build: bin.js
+    node-gyp-build-optional: optional.js
+    node-gyp-build-test: build-test.js
+  checksum: 10c0/444e189907ece2081fe60e75368784f7782cfddb554b60123743dfb89509df89f1f29c03bbfa16b3a3e0be3f48799a4783f487da6203245fa5bed239ba7407e1
   languageName: node
   linkType: hard
 
@@ -1141,5 +1307,14 @@ __metadata:
   version: 5.0.0
   resolution: "yallist@npm:5.0.0"
   checksum: 10c0/a499c81ce6d4a1d260d4ea0f6d49ab4da09681e32c3f0472dee16667ed69d01dae63a3b81745a24bd78476ec4fcf856114cb4896ace738e01da34b2c42235416
+  languageName: node
+  linkType: hard
+
+"yaml@npm:^2.6.0":
+  version: 2.9.1
+  resolution: "yaml@npm:2.9.1"
+  bin:
+    yaml: bin.mjs
+  checksum: 10c0/9d06676ef02b89559a8b10a71882bd2cdae81e8393dc8dbc871615c3259475d9609ad973d19cb3c9e71e72d6206e3d1e7aa241c7e55f3d16fd2e77db305827d6
   languageName: node
   linkType: hard

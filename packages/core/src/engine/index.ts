@@ -2,7 +2,7 @@
 import { QuereusDataService } from './service.js';
 import type { EngineOptions } from './host.js';
 
-export type { EngineOptions, LocalStore, StrandStore, StorePlugin, SeedOptions } from './host.js';
+export type { EngineOptions, LocalStore, StrandStore, StorePlugin, StoreRegistrations, SeedOptions } from './host.js';
 export { QuereusDataService } from './service.js';
 export { getQueryStats, resetQueryStats, all, get, run } from './sql.js';
 export * from './demo.js';

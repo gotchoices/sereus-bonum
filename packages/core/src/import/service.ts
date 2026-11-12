@@ -1,6 +1,6 @@
 import type {
   ParsedBooks, ParsedAccount, ImportResult, ImportOptions,
-  ResolvedAccount, PreviewTransaction, PreviewEntry, MergePlan, ImportSource,
+  ResolvedAccount, PreviewTransaction, PreviewEntry, MergePlan, ImportSource, SyncResult,
 } from './types.js';
 import type { AccountGroup, AccountType, Account, Transaction, Entry, Unit, Exchange, DataService } from '../model/index.js';
 import { log } from '../log/index.js';
@@ -371,6 +371,30 @@ export class ImportService {
       result.transactionsImported = 0;
     }
     return result;
+  }
+
+  /**
+   * Non-interactive merge, for automation (`bonum sync`): the same plan and write as the import screen,
+   * with every Incomplete transaction left out (never guessed at) and counted. If writing into a NEW entity
+   * fails, the empty entity is removed again, as the screen does.
+   */
+  async sync(parsed: ParsedBooks, target: { entityId: string } | { entityName: string }): Promise<SyncResult> {
+    const ds = await this.data();
+    const isNew = !('entityId' in target);
+    const entityId = isNew ? await this.createOrGetEntity({ entityName: target.entityName }, parsed) : target.entityId;
+    try {
+      const plan = await this.buildMergePlan(parsed, isNew ? null : entityId);
+      const toWrite = plan.transactions.filter((t) => t.disposition === 'new');
+      const result = plan.counts.new === 0 && !isNew
+        ? { entityId, accountsCreated: 0, accountsMatched: 0, accountsSkipped: 0, transactionsImported: 0,
+            transactionsDuplicate: plan.counts.exists, transactionsReview: [], errors: [] }
+        : await this.executeMerge({ ...plan, entityId }, toWrite);
+      if (result.errors.length) throw new Error(result.errors.join('; '));
+      return { ...result, created: isNew, incomplete: plan.counts.incomplete };
+    } catch (e) {
+      if (isNew) await ds.deleteEntity(entityId).catch(() => { /* best effort; the error below matters */ });
+      throw e;
+    }
   }
 
   /**

@@ -79,6 +79,14 @@ export interface ImportResult {
   errors: string[];
 }
 
+/** What a non-interactive sync did (ImportService.sync). */
+export interface SyncResult extends ImportResult {
+  /** The entity was created by this sync. */
+  created: boolean;
+  /** Source transactions left unwritten for review (unresolved account, unbalanced, …). */
+  incomplete: number;
+}
+
 // --- Merge model (see design/specs/domain/import.md) ---
 
 /** How a source account resolves to a Bonum account. */

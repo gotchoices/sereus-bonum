@@ -9,6 +9,8 @@
 **Backend** — `VITE_BACKEND` (default now **`quereus-local`**). npm scripts:
 - `npm run dev` → **quereus-local** (Quereus + browser IndexedDB, real SQL). Default & recommended; fully implemented.
 - `npm run dev:p2p` → quereus-p2p (Quereus + Optimystic, single-node cadre — runs on latest Sereus).
+- `yarn dev_loop [port]` → the dev server (default 5173) restarted whenever it exits, with the core rebuilt
+  first (a no-op when unchanged). Kill the server to restart it with fresh code; Ctrl-C ends the loop.
 - `npm run dev:mock` → mock (sql.js + localStorage). Demo/dev only; **can't hold large datasets** (localStorage quota → a big import silently isn't persisted, now surfaced as an error).
 
 See `design/specs/web/global/data-backend.md`.
@@ -611,10 +613,31 @@ Specs: [cli/commands.md](../design/specs/cli/commands.md), [domain/interfaces.md
     (tripwires unchanged), the p2p smoke, local fresh boot then reopen (rehydrate only, ~80 ms), the
     `VITE_DEBUG_DATA` demo books (balanced, periods set), and the UI import of Kyle.gnucash (18,414
     txns, 0 unbalanced).
-- ⬜ **J4 CLI on a local store.** `apps/cli` over LevelDB: `init`, `entities`, `import`, `sync` +
-  `books.yaml`, `sql`, `report`, `export`/`backup`/`restore`. Check: Kyle's books synced by the CLI
-  give the same balance sheets as the web app. Port a slice of the regression suite to Node: faster,
-  and a second runtime.
+- ✅ **J4 CLI on a local store (2026-11-12).** `apps/cli` (`bonum`, a workspace member) over
+  `@quereus/plugin-leveldb` in `~/.bonum/<profile>/data`. Commands: `init`, `status`, `entities`,
+  `accounts`, `sync` + `books.yaml`, `pause`/`resume`, `import`, `sources`, `sql` (`-f` files,
+  multi-statement), `report balance-sheet|income`, `export`, `backup --keep`, `restore`. Output is
+  TSV, `--json` or `--csv`, with data only on stdout, and the spec's exit codes. A profile `lock`
+  (owner pid; a stale lock is taken over) refuses a second process with exit 5. Sync goes through
+  the new `ImportService.sync()` in the core (the web screen's plan and write, non-interactive).
+  Mirror mode is not built yet: `sync` merges add-only and says so.
+  - **Parity with the web app:** Kyle.gnucash and Loan_Investments.gnucash synced by the CLI,
+    compared with the same files imported through the web UI (`scripts/test-gnucash.mjs --dump`).
+    Balance sheets at 2020-06-30, 2025-12-31 and 2026-12-31 plus the 2025 income statement are
+    **identical per account** (Kyle: 76 accounts; Loan_Investments: 285 accounts in 28 units).
+    A `backup` → `restore` round trip gives an identical balance sheet.
+  - **Found and fixed: re-import duplicated every transaction, in the web app too.** `getTransactions`
+    listed its columns without `t.source_id`, so the merge never saw that a GnuCash transaction was
+    already imported. This predates the core move (it is in `db54f27`). Regression test:
+    `packages/core/src/import/sync.test.ts`, mutation-checked. A re-sync of both books now writes
+    nothing (~9 s, mostly parsing).
+  - **Tests:** `apps/cli/src/cli.test.ts` runs the built `bonum` against a temporary home folder
+    (init, sync, idempotent re-sync, reports, SQL, pause, exit codes). Root `yarn test` runs core and
+    CLI. Web gates all green again.
+  - **Perf note:** the first sync takes ~43 s for Kyle's 18,414 txns (project target: < 30 s for a
+    17k-txn import). The web import of the same file takes ~3 min. Profile it in its own right
+    (LevelDB commit and fsync settings, the bulk write path) before the mirror work adds update and
+    delete.
 - ⬜ **J5 CLI on a strand.** Its host: a `CadreNode` with cadre-core's file stores (key store,
   joined-strands store, `FileRawStorage`). `init --strand` (party + owner key), `found`, `sync` into
   the strand, `devices`, `invite-device`. The engine routes each entity to its strand's database
