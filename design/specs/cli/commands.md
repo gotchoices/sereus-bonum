@@ -1,0 +1,168 @@
+# bonum — command-line client
+
+The command-line client (`apps/cli`). Story: [cli/01-gnucash-mirror](../../stories/cli/01-gnucash-mirror.md).
+It is a client of the same engine as the web app: every command is one or a few data-layer operations,
+so the CLI and the browser agree on balances, merges and reports by construction.
+
+What it is for:
+- **Automation:** keeping Bonum in step with GnuCash, scheduled backups, scheduled reports.
+- **SQL:** ad-hoc queries and custom reports against the books.
+- **Being an always-on member of your cadre**, so your other devices have a peer to sync with.
+
+Day-to-day entry and review belong in the web and mobile apps.
+
+The conventions follow Sereus Chat's `serchat` (`chat/design/specs/cli/commands.md`), so the two
+tools behave alike.
+
+## Invocation
+
+```
+bonum [global options] <command> [args]
+bonum [global options] -c '<command>; <command>'
+bonum [global options]                     interactive (stdin is a terminal)
+```
+
+- **One-shot by default.** A command opens the books (and, on a strand, starts the node and waits for
+  it to settle, bounded by `--wait`), runs, and exits. This is what cron calls.
+- **`bonum serve`** keeps the node running: the cadre's always-on member. While it runs, other
+  `bonum` commands on the same profile are handed to it rather than opening the books a second time.
+  A profile's storage belongs to one process at a time.
+
+### Global options
+
+| Option | Meaning |
+|---|---|
+| `-p, --profile <name>` | Profile to use (default `default`) |
+| `--home <dir>` | Where profiles live (default `$BONUM_HOME`, else `~/.bonum`) |
+| `--json` | JSON lines instead of tab-separated lines |
+| `--csv` | CSV with a header line (data commands only) |
+| `--header` | Print a column header line first (tab-separated output) |
+| `--wait <seconds>` | Strand profiles: how long to wait for the node and strands before running (default 30) |
+| `-v, --verbose` | Engine and network log lines to stderr |
+| `-h, --help` · `--version` | |
+
+## The profile folder
+
+`~/.bonum/<profile>/` (mode 0700). Deleting it is a clean slate for this device, but on a strand profile
+the books remain on your other devices.
+
+| Path | What |
+|---|---|
+| `profile.json` | Store kind (`local` or `strand`), party and strand ids, relays, listen addresses |
+| `books.yaml` | The GnuCash sync configuration (below) |
+| `keys/` | Node identity and owner keys (mode 0600). Anyone holding them can act as you |
+| `data/` | The books: a LevelDB database (`local`) or block storage per scope (`strand`) |
+| `backups/` | Snapshots written by `backup` |
+
+## Commands
+
+### Books and status
+
+| Command | Does |
+|---|---|
+| `init [--strand]` | Create the profile. `--strand` makes it a Sereus profile: a new party with an owner key, ready to `found` or be invited |
+| `status` | Store kind, peer id, connected peers, strands, last sync per book |
+| `entities` | `row  id  name  baseUnit  accounts  transactions  lastEntryDate` |
+| `accounts <entity>` | The chart of accounts with balances |
+
+### GnuCash sync
+
+| Command | Does |
+|---|---|
+| `sync [<book>…]` | Bring each configured entity in line with its GnuCash file (all books, or the ones named) |
+| `import <file.gnucash> --entity <name>` | One-off merge (add-only) of a single file; creates the entity if needed |
+
+`books.yaml` lists the books to keep in step:
+
+```yaml
+books:
+  - file: /home/kyle/books/Kyle.gnucash
+    entity: Kyle
+    strand: Kyle's books          # where the entity lives (strand profiles)
+  - file: /home/kyle/books/Rental.gnucash
+    entity: Rental Property
+    mode: mirror                  # default; `merge` = add-only
+```
+
+- **Mirror is the default** ([domain/import.md](../domain/import.md) § Mirror). The entity is kept
+  identical to the GnuCash file: new transactions are created, changed ones updated, and orphans
+  deleted, including transactions and accounts created in Bonum. `mode: merge` makes a book add-only.
+- One sync is all-or-nothing per book, and an unchanged file writes nothing.
+- Per book it prints `book  entity  created  updated  deleted  unchanged  incomplete  unreconciled  ms`.
+- **Safety stop:** a sync that would delete more than 5% of an entity's transactions writes nothing,
+  reports, and exits with code 3, unless it is re-run with `--confirm-deletes`. A snapshot is taken
+  before any sync that deletes.
+- **Incomplete** transactions (an unresolved account, for example) are not guessed at. They are counted,
+  left unwritten, and finished later in the web app's import review. Exit code 3 says some were left.
+- **Un-reconciled** counts reconciled entries that the sync changed or removed, so their statements
+  can be reviewed.
+- A first sync of a book whose accounts can't all be resolved automatically stops and asks you to map
+  it once in the web app. Later syncs reuse that mapping.
+- A GnuCash file that is locked (GnuCash has it open) is read anyway. A file mid-save is detected
+  and retried.
+
+### SQL and reports
+
+| Command | Does |
+|---|---|
+| `sql '<query>'` · `sql -f <file>` | Run SQL against the books. Results print in the chosen output format. A file may hold several statements; each `select` prints its rows |
+| `report balance-sheet --entity <name> [--as-of <date>]` | The same figures the web app shows |
+| `report income --entity <name> --from <date> --to <date>` | Income statement for the range |
+
+The SQL is the engine's own schema ([domain/schema.md](../domain/schema.md)). Writes through `sql` are
+allowed, but they bypass the app's rules (balanced entries, closed periods), so use them with care.
+
+### Backup and restore
+
+| Command | Does |
+|---|---|
+| `export <entity> [<file>]` | Write the entity in the native-books format ([domain/import.md](../domain/import.md) § Native Books) |
+| `backup [--keep <n>]` | Snapshot every entity into `backups/<timestamp>/`, keeping the newest *n* (default 30) |
+| `restore <file> [--entity <name>]` | Restore a native-books file as a new entity |
+
+A replica on another device is not a backup. A delete or a bad merge replicates everywhere, while a
+snapshot doesn't change.
+
+### Cadre and strands (strand profiles)
+
+| Command | Does |
+|---|---|
+| `found <name>` | Found a strand for these books, seeded with the base catalog. An explicit act, done once |
+| `devices` | Your cadre's machines: `row  peerId  kind  lastSeen  addresses` |
+| `invite-device` | Print a device invitation (text and a terminal QR code) for another of your devices to join your cadre |
+| `owner-keys` | List owner keys; `owner-keys export` / `import` |
+| `relays [add <addr> \| remove <addr>]` | The relays this node uses to be reachable |
+| `serve [--listen <multiaddr>…]` | Run as the always-on member (systemd unit: `bonum service`) |
+
+Sharing books with other people (strand invitations, members) arrives with the web app's sharing
+screens. See [domain/interfaces.md](../domain/interfaces.md) § Devices and members.
+
+## Output
+
+- **stdout is data only.** Progress, warnings and errors go to stderr, so `bonum sql … > out.tsv` is
+  clean.
+- One record per line, tab-separated, in the documented column order. Inside a field, tab is `\t`,
+  newline `\n` and backslash `\\`.
+- Amounts print as decimal numbers in the account's unit (`1234.56`), never as display strings.
+- Dates are ISO 8601 (`2026-11-11`); timestamps are UTC (`2026-11-11T18:20:11Z`).
+
+### Exit codes
+
+| Code | Meaning |
+|---|---|
+| 0 | Success |
+| 1 | Error (message on stderr) |
+| 2 | Usage error |
+| 3 | Done, with items left for review (sync: incomplete transactions, un-reconciled entries, or a safety stop) |
+| 4 | Unknown or ambiguous name (candidates listed) |
+| 5 | Books unavailable (profile locked by another process, strand not reachable within `--wait`) |
+
+## Acceptance criteria
+
+- [ ] `bonum sync` on cron keeps every mirrored entity identical to its GnuCash file, including edits
+      and deletions. Re-running it with unchanged files writes nothing.
+- [ ] After a sync, the web app shows the same balances as `bonum report balance-sheet`.
+- [ ] `bonum sql` returns the same rows the web app's data layer reads.
+- [ ] A strand profile founded by the CLI can admit a browser as another device of the same cadre,
+      and the browser then sees the CLI's books.
+- [ ] `bonum backup` snapshots can be restored with `bonum restore` or the web app's native import.

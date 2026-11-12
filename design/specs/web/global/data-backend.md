@@ -21,8 +21,8 @@ data service. See `apps/web/src/lib/config.ts`.
 
 ## Packages (all from npmjs.org)
 
-Bonum consumes the Sereus stack from npm — **no local clones**. Versions track the published line
-(quereus `^4.3`, optimystic `^0.16`, `@serfab/cadre-core` `^0.8`, `p2p-fret` `^0.6`).
+Bonum consumes the Sereus stack from npm — **no local clones**. Versions track the published line and
+move together as one coupled set (current versions: `docs/quereus-workarounds.md`).
 
 - **Quereus core** (both real modes): `@quereus/quereus`, `@quereus/store`, `@quereus/isolation`.
 - **`quereus-local`**: `@quereus/plugin-indexeddb` (the browser analog of health's leveldb plugin).
@@ -35,11 +35,10 @@ Bonum consumes the Sereus stack from npm — **no local clones**. Versions track
 
 ## Status
 
-- `quereus-local` is the **default** (`VITE_BACKEND` unset / `npm run dev`); `mock` is opt-in.
-- `quereus-local` is **fully implemented and runtime-verified** — real Quereus SQL over browser
-  IndexedDB, seeded, all screens working.
-- `quereus-p2p` is **wired but not runnable in a browser yet**: cadre-core / p2p-fret / libp2p require
-  Node/React-Native APIs (`crypto.createHash`, timer `.unref()`, `fs/promises`, `node:http2`) the
-  browser lacks. It runs on React Native today (health/chat); a browser-compatible build is needed.
-  Selecting it throws a clear error. The p2p deps are pinned to health's tested set
-  (`@quereus/* 4.3.1`, `@optimystic/* 0.14.1`) via `resolutions`.
+- `quereus-local` is the **default** and fully implemented: real Quereus SQL over browser IndexedDB.
+- `quereus-p2p` runs single-node in the browser on the current Sereus stack (bare founder, no other
+  devices yet). Joining the user's cadre as one device among several, alongside the `bonum` command
+  line, is the app-family plan: [docs/app-family.md](../../../../docs/app-family.md), phases in
+  `docs/STATUS.md` § J.
+- `mock` is opt-in.
+- Stack versions are recorded in `docs/quereus-workarounds.md` (header), not here.

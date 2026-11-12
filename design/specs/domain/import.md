@@ -139,10 +139,40 @@ can override a classification. The per-target preview UI lives in the screen spe
 - The whole merge is atomic — on failure nothing is written and the review is preserved for retry.
 - Re-importing an unchanged source writes nothing.
 
+### Mirror (keeping Bonum identical to GnuCash)
+
+A book can be **mirrored**: the source file is authoritative and the entity is kept identical to it.
+This is what lets someone run GnuCash and Bonum side by side until they switch. A mirrored sync applies,
+in one atomic step:
+
+- **New** source transactions and accounts → created, as in a merge.
+- **Changed**: the same source identity with different content (date, memo, splits, amounts,
+  accounts) → updated to match the source. Edits made in Bonum to that transaction are overwritten.
+- **Orphans** → deleted. That means any transaction or account in the entity that the source no longer
+  contains, **including ones created in Bonum**. An orphan account is removed once its transactions
+  are gone.
+- **Unchanged** → untouched, so an unchanged file still writes nothing.
+
+Rules:
+- **Mirroring is per book.** It is chosen when the book is configured and shown on the entity, so the
+  user knows Bonum-side edits there won't survive the next sync. A merge-only import remains available
+  for sources that aren't authoritative.
+- **Bonum-only records survive** when the entries they attach to survive. A reconciliation, for
+  example, keeps every entry whose source split still exists unchanged. If a mirrored change alters or
+  deletes a reconciled entry, the entry is un-reconciled, and the sync reports it so the statement can
+  be reviewed.
+- **Safety:** if a sync would delete more than a small share of the entity (say 5% of transactions),
+  it stops and reports instead, unless confirmed. A wrong or truncated file must not empty the books. A
+  snapshot is taken before any mirrored sync that deletes.
+- **Incomplete** source transactions are not guessed at, in a mirror or a merge. They are left for
+  review and reported.
+
 ### Identity persistence
 
 Source identities are stored with the records Bonum creates, so later imports classify correctly:
 - **Transaction identity** (GnuCash GUID / OFX FITID) stored with each created transaction.
+- **Split identity** (GnuCash split GUID) stored with each created entry. A mirror uses it to update a
+  transaction in place while keeping Bonum-only links (reconciliation) on entries that didn't change.
 - **Account identity** (source account GUID) stored with each created account — so a repeat import
   finds every source account already resolved and **skips the mapping step**.
 

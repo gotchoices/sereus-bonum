@@ -465,7 +465,8 @@ See `docs/quereus-perf.md` (design) + filed upstream reports in `tmp/`.
 - ⬜ Tags (11), Sharing / multi-user (10), AI assistant + capture (07 / 09).
 
 ### F. Cadre / p2p (the gating item being waited on)
-- 🔄 quereus-p2p runs **single-node** on latest Sereus (see Track C below). **Multi-node cadre
+- 🔄 quereus-p2p runs **single-node** on latest Sereus (see Track C below). Multi-device work is now planned as
+  § J (CLI as an always-on cadre member, browser joining as a device). **Multi-node cadre
   management** is the blocker for sharing/distributed and is what work may pause on. Browser bring-up
   feedback filed in `tmp/optimystic-web-browser-incompat.md`.
 - ✅ **Sereus stack 1.x adopted (2026-10-05).** optimystic 0.22→**1.10.1**, cadre-core 0.10→**1.12.0** (pulls
@@ -544,6 +545,52 @@ Layered per the spec. **Commands:** `yarn test` (full automated suite = unit + e
   (screenshots / one-off scale probes), alongside the automated suites.
 
 ---
+
+### J. App family: core / CLI / Sereus  (plan: [app-family.md](./app-family.md))
+Goal: one engine in `packages/core` shared by web, a `bonum` CLI and later mobile. The CLI keeps all
+GnuCash books current under cron and is the always-on member of Kyle's cadre, and the browser joins
+that cadre as another device. **Every phase ends with the web app green on quereus-local:** check,
+unit, regression, tripwires, e2e and the p2p smoke. Sereus blockers go to
+[sereus-findings.md](./sereus-findings.md) as repros; nothing is posted without approval.
+Specs: [cli/commands.md](../design/specs/cli/commands.md), [domain/interfaces.md](../design/specs/domain/interfaces.md)
+§ Devices and members; story: [cli/01-gnucash-mirror.md](../design/stories/cli/01-gnucash-mirror.md).
+- ⬜ **J1 Workspace root + core skeleton.** Root `package.json` (workspaces `packages/*`, `apps/cli`,
+  `test/stack`), `packages/core` (`@bonum/core`, private, ESM, tsc, vitest). Web depends on it with
+  `link:`, consuming `dist/`, with Vite `resolve.dedupe` on the core's peer list and a build check for
+  duplicate `@serfab/cadre-core` / `@libp2p/interface`.
+- ⬜ **J2 Pure modules into the core.** The model (`data/types.ts`), report math, a host-configured
+  logger, and the import parser (pure-JS XML in place of `DOMParser`; bytes in, not `File`). Then merge
+  and native dump/restore. `$lib/data` and `$lib/import` become re-exports, so screens don't change.
+- ⬜ **J3 Engine into the core, behind the host.** `production/{service,db,seed}.ts` take a
+  `BonumHost` (`LocalStore` | `StrandStore`). Web supplies IndexedDB for local, and its current cadre
+  node as a strand store. Founding and seeding become explicit, never "empty database ⇒ seed".
+- ⬜ **J4 CLI on a local store.** `apps/cli` over LevelDB: `init`, `entities`, `import`, `sync` +
+  `books.yaml`, `sql`, `report`, `export`/`backup`/`restore`. Check: Kyle's books synced by the CLI
+  give the same balance sheets as the web app. Port a slice of the regression suite to Node: faster,
+  and a second runtime.
+- ⬜ **J5 CLI on a strand.** Its host: a `CadreNode` with cadre-core's file stores (key store,
+  joined-strands store, `FileRawStorage`). `init --strand` (party + owner key), `found`, `sync` into
+  the strand, `devices`, `invite-device`. The engine routes each entity to its strand's database
+  (entity → strand index; cross-entity reads fan out). First real multi-node work: expect findings
+  (S1 atomicity, S6 MVs on strands, the cost of N strands per device).
+- ⬜ **J6 The browser joins the cadre.** A Sereus settings screen (this device, my devices, owner
+  keys, relays) built on `reference-app-web`'s cadre-web modules. `cadre.ts` is no longer a bare
+  founder. The browser redeems the CLI's device invitation and sees the CLI-synced books. Spec the
+  screen first (`web/screens/sereus.md`).
+- ⬜ **J7 Always-on + automation.** `bonum serve` (systemd unit), cron recipes for `sync` and
+  `backup`.
+- ⬜ **Mirror sync (decided 2026-11-11: mirror GnuCash exactly, deleting orphans).** Spec:
+  `domain/import.md` § Mirror. Needs `entry.source_id` (split GUID) at the next `SCHEMA_VERSION` bump,
+  update-in-place keyed by split GUID, orphan deletion, un-reconcile reporting, and the 5%
+  delete safety stop with a snapshot first. The merge engine is shared, so it lands in web import and
+  `bonum sync` alike. Do it with J4, so the side-by-side month starts on exact mirrors.
+- ⬜ **J8 Sharing with other people.** Closed strands, strand invitations, additive-only migrations,
+  `created_by` attribution. Story `web/10-sharing.md`. Entities ↔ strands is decided (any number of
+  entities per strand; the app reaches many strands; the user picks the strand: app-family.md § Cadre
+  and strands). Many-strand routing lands in J5, and the strand picker for new entities in J6.
+- 🔮 **J9 Mobile** on the same core (NativeScript-Svelte).
+- **Reconciliation (§ A)** doesn't wait for J5–J6. It can start once J4 gives fresh books, importing
+  them in the browser on quereus-local.
 
 ## Spec Reorganization — July 2026 Review
 

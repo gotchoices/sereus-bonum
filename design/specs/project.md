@@ -62,7 +62,8 @@ List the apps to be built:
 | App Name | Platform | Framework | Status |
 |----------|----------|-----------|--------|
 | mobile | iOS/Android | nativescript-svelte | planned |
-| web | browser | sveltekit | planned |
+| web | browser | sveltekit | in use |
+| cli | Node (Linux, macOS) | none (TypeScript) | planned — automation, SQL, always-on cadre member ([cli/commands.md](./cli/commands.md)) |
 
 ## Toolchain
 
@@ -100,7 +101,8 @@ Sereus Fabric — a peer-to-peer network for secure, distributed data. Data is r
 **What will be shared across targets?**
 
 - [x] Domain contract (schema, account groups, rules, interfaces) — `design/specs/domain/`
-- [ ] TypeScript types — `packages/shared/` (planned; not yet created)
+- [x] Engine (schema, data service, import/merge, report math) — `packages/core/` (`@bonum/core`, planned;
+  structure in [docs/app-family.md](../../docs/app-family.md))
 - [x] Mock data — `mock/data/`
 
 ## Notes
