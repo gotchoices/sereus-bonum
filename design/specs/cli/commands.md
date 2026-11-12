@@ -99,7 +99,8 @@ books:
   `mode: merge` makes a book add-only.
 - **Writes in Bonum to a mirrored entity are throwaway.** The next sync replaces them, with no
   safety stop. Use `pause` to keep them while you test.
-- One sync is all-or-nothing per book, and an unchanged file writes nothing.
+- A book's transaction changes are written all-or-nothing; account moves and removals follow, and an
+  interrupted sync is finished by the next one. An unchanged file writes nothing.
 - Per book it prints `book  entity  created  updated  deleted  unchanged  incomplete  ms`.
 - **Incomplete** transactions (an unresolved account, for example) are not guessed at. They are counted,
   left unwritten, and finished later in the web app's import review. Exit code 3 says some were left.

@@ -38,6 +38,10 @@ export interface ParsedEntry {
   amount: number;        // Quantity in the account's unit, smallest increment; + debit / - credit
   value: number;         // Same split in the transaction's reckoning unit, smallest increment
   memo?: string;
+  /** The source's reconcile flag for this line (GnuCash: c = cleared, y/f = reconciled). Absent = not reconciled. */
+  reconcileState?: 'CLEARED' | 'RECONCILED';
+  /** When the source reconciled it (YYYY-MM-DD). */
+  reconcileDate?: string;
 }
 
 export interface ParsedBooks {
@@ -85,7 +89,17 @@ export interface SyncResult extends ImportResult {
   created: boolean;
   /** Source transactions left unwritten for review (unresolved account, unbalanced, …). */
   incomplete: number;
+  /** Mirror: transactions replaced because the source changed them. */
+  transactionsUpdated: number;
+  /** Mirror: transactions deleted because the source no longer has them (including ones made in Bonum). */
+  transactionsDeleted: number;
+  /** Mirror: accounts renamed or moved to follow the source, and accounts deleted. */
+  accountsUpdated: number;
+  accountsDeleted: number;
 }
+
+/** Merge adds what's new (add-only); mirror makes the entity identical to its source (domain/import.md § Mirror). */
+export type SyncMode = 'merge' | 'mirror';
 
 // --- Merge model (see design/specs/domain/import.md) ---
 
@@ -107,6 +121,8 @@ export interface ResolvedAccount {
                                     // (an intermediate node below the group boundary); undefined = top of subtree
   unitCode?: string;                // the account's unit (a stock account holds shares, not dollars)
   usedInTransactions: boolean;      // referenced by at least one transaction entry
+  /** When 'existing': where the source places it now (a mirror follows renames and moves from this). */
+  sourcePlacement?: { groupId: string; name: string; parentSourceGuid?: string };
 }
 
 /** Disposition of a source transaction against the target entity's current books. */
@@ -118,6 +134,9 @@ export interface PreviewEntry {
   amount: number;                   // quantity in the ACCOUNT's unit, smallest increment; +debit / -credit
   value: number;                    // the same entry in the txn's reckoning unit — what must sum to zero
   note?: string;
+  sourceGuid?: string;              // the source's id for this line (stored as entry.sourceId)
+  reconcileState?: 'CLEARED' | 'RECONCILED';
+  reconcileDate?: string;
 }
 
 export interface PreviewTransaction {

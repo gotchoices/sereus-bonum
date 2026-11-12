@@ -134,13 +134,13 @@ function readBookFile(book: Pick<BookConfig, 'file' | 'name'>): Uint8Array {
   return readFileSync(book.file);
 }
 
-/** Merge one file into its entity (creating it on the first sync). */
-async function syncOne(books: Books, book: Pick<BookConfig, 'file' | 'name' | 'entity'>) {
+/** Bring one file's entity in line with it (creating the entity on the first sync). */
+async function syncOne(books: Books, book: Pick<BookConfig, 'file' | 'name' | 'entity' | 'mode'>) {
   const t0 = performance.now();
   const parsed = await books.imports.parse(book.file, readBookFile(book));
   const existing = (await books.data.getEntities()).filter((e) => e.name.toLowerCase() === book.entity.toLowerCase());
   if (existing.length > 1) throw new CliError(EXIT.name, `${book.name}: ${existing.length} entities are named "${book.entity}"`);
-  const result = await books.imports.sync(parsed, existing.length ? { entityId: existing[0].id } : { entityName: book.entity });
+  const result = await books.imports.sync(parsed, existing.length ? { entityId: existing[0].id } : { entityName: book.entity }, book.mode);
   return { result, ms: Math.round(performance.now() - t0) };
 }
 
@@ -163,16 +163,15 @@ const sync: Command = async (ctx, args) => {
   await withBooks(ctx, async (books) => {
     for (const book of chosen) {
       if (paused(book)) { note(`${book.name}: paused (bonum resume ${book.name})`); continue; }
-      if (book.mode === 'mirror') note(`${book.name}: mirror mode isn't built yet; merging (add-only). Changes and deletions made in the source are not applied.`);
       const { result, ms } = await syncOne(books, book);
       if (result.incomplete) review = true;
       rows.push({
-        book: book.name, entity: book.entity, created: result.transactionsImported, updated: 0, deleted: 0,
-        unchanged: result.transactionsDuplicate, incomplete: result.incomplete, ms,
+        book: book.name, entity: book.entity, created: result.transactionsImported, updated: result.transactionsUpdated,
+        deleted: result.transactionsDeleted, unchanged: result.transactionsDuplicate, incomplete: result.incomplete, ms,
       });
       state.lastSync[book.name] = {
-        at: new Date().toISOString(), created: result.transactionsImported, existing: result.transactionsDuplicate,
-        incomplete: result.incomplete, ms,
+        at: new Date().toISOString(), created: result.transactionsImported, updated: result.transactionsUpdated,
+        deleted: result.transactionsDeleted, existing: result.transactionsDuplicate, incomplete: result.incomplete, ms,
       };
       ctx.profile.saveState(state);
     }
@@ -186,7 +185,7 @@ const importCmd: Command = async (ctx, args) => {
   const { values, positionals } = parseArgs({ args, allowPositionals: true, options: { entity: { type: 'string' } } });
   const [file] = positionals;
   if (!file || !values.entity) throw usage('usage: bonum import <file> --entity <name>');
-  const { result, ms } = await withBooks(ctx, (books) => syncOne(books, { file, name: basename(file), entity: values.entity! }));
+  const { result, ms } = await withBooks(ctx, (books) => syncOne(books, { file, name: basename(file), entity: values.entity!, mode: 'merge' }));
   printRows(SYNC_COLUMNS, [{
     book: basename(file), entity: values.entity, created: result.transactionsImported, updated: 0, deleted: 0,
     unchanged: result.transactionsDuplicate, incomplete: result.incomplete, ms,

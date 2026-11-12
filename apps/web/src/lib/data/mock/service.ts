@@ -497,6 +497,15 @@ class SqliteDataService implements DataService {
     return rows[0].values.map(this.rowToEntry);
   }
   
+  async getEntriesForEntity(entityId: string): Promise<Entry[]> {
+    const rows = this.getDb().exec(`
+      SELECT e.id, e.txn_id, e.account_id, e.amount, e.note, e.tag_id, e.reconciliation_id, e.value
+      FROM entry e JOIN txn t ON t.id = e.txn_id WHERE t.entity_id = ?
+    `, [entityId]);
+    if (!rows.length) return [];
+    return rows[0].values.map(this.rowToEntry);
+  }
+
   async getEntriesForAccount(accountId: string, options?: {
     startDate?: string;
     endDate?: string;

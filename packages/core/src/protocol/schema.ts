@@ -8,7 +8,7 @@ export { SCHEMA_QSQL };
  * the DDL (data discarded; re-import). A strand never discards data: its changes must be additive
  * (docs/app-family.md § The host).
  */
-export const SCHEMA_VERSION = 9;
+export const SCHEMA_VERSION = 10;
 
 /** Split DDL into statements: strip `--` comment lines, split on `;` (the DDL has no `;` inside literals). */
 export function splitStatements(sql: string): string[] {

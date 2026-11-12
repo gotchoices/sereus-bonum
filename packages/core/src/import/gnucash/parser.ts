@@ -219,12 +219,20 @@ function parseSplits(
     const acctUnit = unitByAccount.get(accountGuid);
     const acctDivisor = (acctUnit && divisorByUnit.get(acctUnit)) || 100;
 
+    // GnuCash's split reconcile flag: n = new, c = cleared, y = reconciled, f = frozen (reconciled and
+    // locked), v = voided. Only cleared and reconciled carry a state; the date accompanies a reconcile.
+    const flag = getTextContent(node, 'reconciled-state');
+    const reconcileState = flag === 'c' ? 'CLEARED' : flag === 'y' || flag === 'f' ? 'RECONCILED' : undefined;
+    const reconcileDate = reconcileState ? getTextContent(node, 'reconcile-date date')?.split(' ')[0] : undefined;
+
     entries.push({
       guid,
       accountGuid,
       amount: rationalToSmallestUnit(qtyStr, acctDivisor),
       value: rationalToSmallestUnit(valueStr, valueDivisor),
       memo,
+      ...(reconcileState ? { reconcileState } : {}),
+      ...(reconcileDate ? { reconcileDate } : {}),
     });
   });
 

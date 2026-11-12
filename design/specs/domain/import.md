@@ -148,8 +148,9 @@ can override a classification. The per-target preview UI lives in the screen spe
 
 A book can be **mirrored**: the source file (GnuCash today, QuickBooks or another program later) is
 authoritative and the entity is kept identical to it. This is what lets someone run their old program
-and Bonum side by side until they switch. A mirrored sync applies,
-in one atomic step:
+and Bonum side by side until they switch. A mirrored sync applies the transaction changes in one atomic
+step; account renames and moves, and removing accounts nothing uses any more, follow it. If a sync is
+interrupted, the next one finishes the job:
 
 - **New** source transactions and accounts → created, as in a merge.
 - **Changed**: the same source identity with different content (date, memo, splits, amounts,

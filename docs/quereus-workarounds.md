@@ -223,7 +223,9 @@ re-disable if it climbs back toward ~35 ms/row).
 **Where:** `packages/core/src/protocol/schema.ts` (`splitStatements`).
 **Why:** expedience, not a Quereus gap.
 **Trap:** a semicolon inside a *trailing* comment silently truncates a `CREATE TABLE`. This has bitten
-once. Either make the splitter comment-aware or keep `;` out of inline comments.
+once (and nearly twice: caught while adding schema v10). **Guarded since 2026-11-12** by
+`packages/core/src/protocol/schema.test.ts`: every statement must split into a whole `create …`, and every
+table must end with its closing parenthesis (mutation-checked).
 
 ---
 

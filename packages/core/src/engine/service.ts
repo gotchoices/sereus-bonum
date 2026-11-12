@@ -137,6 +137,9 @@ function toEntry(r: Row): Entry {
     note: r.note ?? undefined,
     tagId: r.tag_id ?? undefined,
     reconciliationId: r.reconciliation_id ?? undefined,
+    sourceId: r.source_id ?? undefined,
+    sourceReconcileState: r.source_reconcile_state ?? undefined,
+    sourceReconcileDate: r.source_reconcile_date ?? undefined,
   };
 }
 
@@ -573,6 +576,10 @@ export class QuereusDataService implements DataService {
   async getEntries(transactionId: string): Promise<Entry[]> {
     const rows = await all<Row>(this.getDb(), 'SELECT * FROM entry WHERE txn_id = ?', [transactionId]);
     return rows.map(toEntry);
+  }
+
+  async getEntriesForEntity(entityId: string): Promise<Entry[]> {
+    return (await all<Row>(this.getDb(), 'SELECT * FROM entry WHERE entity_id = ?', [entityId])).map(toEntry);
   }
 
   async getEntriesForAccount(accountId: string, options?: {
@@ -1133,6 +1140,9 @@ export class QuereusDataService implements DataService {
     try { await dropMonthlyMV(db); } catch { /* ignore */ }
     await run(db, 'BEGIN');
     try {
+      // Mirror: removed (or replaced) transactions go first, entries before their txn (fk_entry_txn).
+      await deleteIn(db, 'DELETE FROM entry WHERE txn_id IN', data.deleteTransactionIds ?? []);
+      await deleteIn(db, 'DELETE FROM txn WHERE id IN', data.deleteTransactionIds ?? []);
       // Units first: accounts and txn.value_unit both reference them.
       await bulkInsert(db,
         'INSERT INTO unit (code, name, symbol, unit_type, display_divisor)',
@@ -1150,13 +1160,18 @@ export class QuereusDataService implements DataService {
           t.valueUnit ?? null, t.sourceId ?? null, t.createdAt, t.updatedAt]);
       const txnById = new Map(data.transactions.map((t) => [t.id, t]));
       await bulkInsert(db,
-        'INSERT INTO entry (id, txn_id, account_id, amount, value, entity_id, date, period, note, tag_id, reconciliation_id)',
-        11, data.entries, (e) => {
+        `INSERT INTO entry (id, txn_id, account_id, amount, value, entity_id, date, period, note, tag_id, reconciliation_id,
+          source_id, source_reconcile_state, source_reconcile_date)`,
+        14, data.entries, (e) => {
           const t = txnById.get(e.transactionId);
           return [e.id, e.transactionId, e.accountId, e.amount, e.value ?? null,
             t?.entityId ?? null, t?.date ?? null,
-            t?.date ? t.date.slice(0, 7) : null, e.note ?? null, e.tagId ?? null, e.reconciliationId ?? null];
+            t?.date ? t.date.slice(0, 7) : null, e.note ?? null, e.tagId ?? null, e.reconciliationId ?? null,
+            e.sourceId ?? null, e.sourceReconcileState ?? null, e.sourceReconcileDate ?? null];
         });
+      for (const a of data.updateAccounts ?? []) {
+        await run(db, 'UPDATE account SET name = ?, unit = ?, updated_at = ? WHERE id = ?', [a.name, a.unit, nowIso(), a.id]);
+      }
       await bulkInsert(db,
         `INSERT INTO exchange (id, date, unit_a, unit_b, rate_numerator, rate_denominator, source, notes)`,
         8, data.rates ?? [], (r) => [r.id, r.date, r.unitA, r.unitB, r.rateNumerator,
@@ -1189,6 +1204,15 @@ export class QuereusDataService implements DataService {
       // slowly; a periodic re-ANALYZE strategy is TODO (tracked separately). See docs/quereus-workarounds.md.
       try { await run(db, 'ANALYZE'); } catch { /* ignore — stats are an optimization, not correctness */ }
     }
+  }
+}
+
+// `DELETE … WHERE col IN (…)` over an id list, in batches. A literal IN list (not a subquery): the store seeks
+// each key, where an `IN (SELECT …)` semi-join would full-scan (quereus#30, workarounds W7 note).
+async function deleteIn(db: Database, prefix: string, ids: string[]): Promise<void> {
+  for (let i = 0; i < ids.length; i += 500) {
+    const chunk = ids.slice(i, i + 500);
+    await run(db, `${prefix} (${chunk.map(() => '?').join(',')})`, chunk);
   }
 }
 

@@ -649,13 +649,34 @@ Specs: [cli/commands.md](../design/specs/cli/commands.md), [domain/interfaces.md
   screen first (`web/screens/sereus.md`).
 - ⬜ **J7 Always-on + automation.** `bonum serve` (systemd unit), cron recipes for `sync` and
   `backup`.
-- ⬜ **Mirror sync (decided 2026-11-11: mirror the source exactly, deleting orphans).** Spec:
-  `domain/import.md` § Mirror. Sources are optional modules (GnuCash now, QuickBooks possible) over one
-  generic merge/mirror engine. Needs `entry.source_id` (the source's line id: GnuCash split GUID) and
-  the source's reconcile state per entry, at the next `SCHEMA_VERSION` bump. Then update-in-place keyed
-  by entry identity, orphan deletion, and `pause`/`resume` per book. No safety stop: mirrored writes
-  are throwaway until the switch. The engine is shared, so it lands in web import and `bonum sync`
-  alike. Do it with J4, so the side-by-side month starts on exact mirrors.
+- ✅ **Mirror sync (2026-11-12; decided 2026-11-11: mirror the source exactly, deleting orphans).** Spec:
+  `domain/import.md` § Mirror. `ImportService.sync(parsed, target, 'mirror')` / `mirror()` in the core; `bonum sync`
+  uses each book's `mode` (default mirror). **Schema v10** (`SCHEMA_VERSION` 9→10, mock 3→4): `entry.source_id`
+  (the source's line id, the GnuCash split GUID), `entry.source_reconcile_state` (`CLEARED` | `RECONCILED`) and
+  `entry.source_reconcile_date`. All three are source-neutral; GnuCash maps its split flag (c → cleared; y and
+  f → reconciled). **Re-import needed** (the local store rebuilds on the version change).
+  - **How it works:** merge and mirror build stored rows in one place (`buildTxnRows`). A mirror rebuilds
+    each already-imported transaction as it would be written today and replaces it under its existing
+    id only if anything differs (`sameTxn`). Source transactions that are gone, and ones typed in
+    Bonum, are deleted. Accounts follow renames, unit changes and moves (`moveAccountSubtree`). Accounts
+    nothing refers to any more are deleted, children first.
+  - **Steps:** one `bulkImport` (it now also takes `deleteTransactionIds` and `updateAccounts`), then the
+    moves, then the orphan accounts. An interrupted run converges on the next one.
+  - **Not here:** no safety stop, and no Bonum-side reconciliation (`pause`/`resume` keep test writes).
+    The web import screen stays add-only merge; a web "sync all books" can call the same `sync()` later.
+  - **Also fixed:** every merge that wrote anything re-inserted the source's whole price database
+    (duplicate rates on each re-import). Rates already stored are now skipped.
+  - **Verified on real books:** Kyle.gnucash mirrored, then re-mirrored with 0 writes (~7 s). Its 20,010
+    GnuCash-reconciled splits arrive as 20,010 `RECONCILED` entries. A doctored copy (one transaction's
+    amounts changed, one transaction removed) mirrors as exactly 1 updated and 1 deleted, and the next
+    run writes nothing. The mirrored entity's balance sheets (three dates) and 2025 income statement are
+    **identical** to a fresh web import of the doctored file.
+  - **Tests:** `import/mirror.test.ts` covers unchanged, changed-in-place with the same id, new,
+    deleted (source and Bonum-made), rename, orphan account, move under another account, and
+    reconcile state set then changed; mutation-checked. `protocol/schema.test.ts` guards W8, after the
+    new trailing comment almost tripped it.
+  - **Perf note:** a mirror that changes anything rebuilds both MVs and re-runs ANALYZE (~13 s on
+    Kyle's books for a one-transaction change). Fine for cron; revisit with the sync perf item above.
 - ⬜ **J8 Sharing with other people.** Closed strands, strand invitations, additive-only migrations,
   `created_by` attribution. Story `web/10-sharing.md`. Entities ↔ strands is decided (any number of
   entities per strand; the app reaches many strands; the user picks the strand: app-family.md § Cadre

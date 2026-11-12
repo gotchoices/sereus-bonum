@@ -1,6 +1,6 @@
 import type {
   ParsedBooks, ParsedAccount, ImportResult, ImportOptions,
-  ResolvedAccount, PreviewTransaction, PreviewEntry, MergePlan, ImportSource, SyncResult,
+  ResolvedAccount, PreviewTransaction, PreviewEntry, MergePlan, ImportSource, SyncResult, SyncMode,
 } from './types.js';
 import type { AccountGroup, AccountType, Account, Transaction, Entry, Unit, Exchange, DataService } from '../model/index.js';
 import { log } from '../log/index.js';
@@ -210,9 +210,18 @@ export class ImportService {
         unitCode: a.unitCode,
         usedInTransactions: usedGuids.has(a.guid),
       };
-      // Already imported (stored source id) or same-name existing account.
+      // Already imported (stored source id) or same-name existing account. Its placement in the source is
+      // recorded too, so a mirror can follow a rename or a move.
       const existingId = acctBySourceId.get(a.guid) ?? acctByName.get(a.name.toLowerCase());
-      if (existingId) return { ...base, disposition: 'existing', existingAccountId: existingId };
+      if (existingId) {
+        const placement = becomesAccount(a) ? boundaryFor(a) : undefined;
+        return {
+          ...base, disposition: 'existing', existingAccountId: existingId,
+          ...(placement?.group ? { sourcePlacement: {
+            groupId: placement.group.id, name: a.name, parentSourceGuid: parentAccountGuid(a, placement.boundaryGuid),
+          } } : {}),
+        };
+      }
       // Group nodes / unused containers create no account.
       if (!becomesAccount(a)) return { ...base, disposition: 'skip' };
       // Create an entity account under the resolved group, nested under any intermediate parent.
@@ -238,6 +247,7 @@ export class ImportService {
         return {
           accountGuid: e.accountGuid, accountId: r?.existingAccountId,
           amount: e.amount, value: e.value, note: e.memo,
+          sourceGuid: e.guid, reconcileState: e.reconcileState, reconcileDate: e.reconcileDate,
         };
       });
       // The reckoning unit is only meaningful when the transaction actually spans units; a
@@ -279,89 +289,29 @@ export class ImportService {
       entityId: plan.entityId, accountsCreated: 0, accountsMatched: 0, accountsSkipped: 0,
       transactionsImported: 0, transactionsDuplicate: plan.counts.exists, transactionsReview: [], errors: [],
     };
-
-    const entity = await ds.getEntity(plan.entityId);
-    const fallbackUnit = entity?.baseUnit ?? 'USD';
     const ts = new Date().toISOString();
-    const guidToId = new Map<string, string>();
-
-    // Resolve accounts: reuse matched existing ones; pre-assign ids to all to-create accounts so
-    // parentId can point at intermediate accounts created in the same batch.
-    const creates = plan.resolved.filter((r) => r.disposition === 'create' && r.targetGroupId);
-    for (const r of plan.resolved) {
-      if (r.disposition === 'existing' && r.existingAccountId) {
-        guidToId.set(r.sourceGuid, r.existingAccountId);
-        result.accountsMatched++;
-      } else if (r.disposition === 'skip' || r.disposition === 'unresolved') {
-        result.accountsSkipped++;
-      }
-    }
-    for (const r of creates) guidToId.set(r.sourceGuid, crypto.randomUUID());
-    const created: Account[] = creates.map((r) => ({
-      id: guidToId.get(r.sourceGuid)!, entityId: plan.entityId, accountGroupId: r.targetGroupId!,
-      parentId: r.parentSourceGuid ? guidToId.get(r.parentSourceGuid) : undefined,
-      // A stock account holds shares, not dollars — take the source commodity, not the base unit.
-      name: r.targetAccountName ?? r.sourceName, unit: r.unitCode ?? fallbackUnit, isActive: true,
-      sourceId: r.sourceGuid, createdAt: ts, updatedAt: ts,
-    }));
-    result.accountsCreated = created.length;
-    // Order parents before children so the account.parent_id FK is satisfied on insert.
-    const accounts = topoSortByParent(created);
-    // Force each nested account into its parent's group (single-path invariant). Seed with existing
-    // accounts' groups so children of a pre-existing matched account resolve correctly.
-    const seedGroups = new Map((await ds.getAccounts(plan.entityId)).map((a) => [a.id, a.accountGroupId]));
-    normalizeAccountGroupsToParent(accounts, seedGroups);
+    const accounts = await this.prepareAccounts(ds, plan, ts);
+    Object.assign(result, { accountsCreated: accounts.created.length, accountsMatched: accounts.matched, accountsSkipped: accounts.skipped });
 
     // Build the transactions + entries to write.
     const transactions: Transaction[] = [];
     const entries: Entry[] = [];
     for (const t of transactionsToWrite) {
       if (t.excluded || t.disposition === 'exists') continue;
-      const mapped = t.entries.map((e) => ({
-        accountId: guidToId.get(e.accountGuid) ?? '', amount: e.amount, value: e.value, note: e.note,
-      }));
-      if (mapped.some((m) => !m.accountId)) {
+      const rows = buildTxnRows(t, crypto.randomUUID(), plan.entityId, accounts.idOf, ts);
+      if (!rows) {
         result.errors.push(`Skipped transaction ${t.sourceGuid}: unmapped account`);
         continue;
       }
-      const txnId = crypto.randomUUID();
-      transactions.push({
-        id: txnId, entityId: plan.entityId, date: t.date, memo: t.description,
-        reference: t.reference, valueUnit: t.valueUnit, sourceId: t.sourceGuid, createdAt: ts, updatedAt: ts,
-      });
-      for (const m of mapped) {
-        // `value` is stored only where it differs from `amount` — i.e. where the account's unit is
-        // not the reckoning unit. Single-unit books leave the column null throughout.
-        const value = t.valueUnit && m.value !== m.amount ? m.value : undefined;
-        entries.push({
-          id: crypto.randomUUID(), transactionId: txnId, accountId: m.accountId,
-          amount: m.amount, value, note: m.note,
-        });
-      }
+      transactions.push(rows.txn);
+      entries.push(...rows.entries);
       result.transactionsImported++;
     }
-
-    // Units must exist before the accounts and transactions that reference them.
-    const existingUnits = new Set((await ds.getUnits()).map((u) => u.code));
-    const units: Unit[] = plan.units
-      .filter((c) => !existingUnits.has(c.id))
-      .map((c) => ({
-        code: c.id, name: c.name, symbol: c.symbol,
-        unitType: c.unitType, displayDivisor: c.displayDivisor,
-      }));
-    const knownUnits = new Set([...existingUnits, ...units.map((u) => u.code)]);
-    // Reference rates for units we actually hold; skip quotes naming a unit we never created.
-    const rates: Exchange[] = plan.rates
-      .filter((r) => knownUnits.has(r.unitA) && knownUnits.has(r.unitB))
-      .map((r) => ({
-        id: crypto.randomUUID(), date: r.date, unitA: r.unitA, unitB: r.unitB,
-        rateNumerator: r.numerator, rateDenominator: r.denominator,
-        source: 'MARKET' as const, notes: r.source,
-      }));
+    const { units, rates } = await this.prepareUnitsAndRates(ds, plan);
 
     // One atomic write.
     try {
-      await ds.bulkImport({ units, accounts, transactions, entries, rates });
+      await ds.bulkImport({ units, accounts: accounts.created, transactions, entries, rates });
       log.data.info(`[Import] Merge complete: +${units.length} units, +${result.accountsCreated} accts, +${result.transactionsImported} txns, +${rates.length} rates (${result.transactionsDuplicate} already present)`);
     } catch (error) {
       const message = error instanceof Error ? error.message : 'Unknown error';
@@ -374,15 +324,72 @@ export class ImportService {
   }
 
   /**
-   * Non-interactive merge, for automation (`bonum sync`): the same plan and write as the import screen,
-   * with every Incomplete transaction left out (never guessed at) and counted. If writing into a NEW entity
-   * fails, the empty entity is removed again, as the screen does.
+   * The plan's accounts as Bonum rows: matched existing ones keep their ids, to-create ones get fresh ids up
+   * front (so a parent created in the same batch can be pointed at), ordered parents-first, each nested
+   * account forced into its parent's group (single-path invariant).
    */
-  async sync(parsed: ParsedBooks, target: { entityId: string } | { entityName: string }): Promise<SyncResult> {
+  private async prepareAccounts(ds: DataService, plan: MergePlan, ts: string) {
+    const entity = await ds.getEntity(plan.entityId);
+    const fallbackUnit = entity?.baseUnit ?? 'USD';
+    const guidToId = new Map<string, string>();
+    let matched = 0, skipped = 0;
+    const creates = plan.resolved.filter((r) => r.disposition === 'create' && r.targetGroupId);
+    for (const r of plan.resolved) {
+      if (r.disposition === 'existing' && r.existingAccountId) { guidToId.set(r.sourceGuid, r.existingAccountId); matched++; }
+      else if (r.disposition === 'skip' || r.disposition === 'unresolved') skipped++;
+    }
+    for (const r of creates) guidToId.set(r.sourceGuid, crypto.randomUUID());
+    const created = topoSortByParent(creates.map((r): Account => ({
+      id: guidToId.get(r.sourceGuid)!, entityId: plan.entityId, accountGroupId: r.targetGroupId!,
+      parentId: r.parentSourceGuid ? guidToId.get(r.parentSourceGuid) : undefined,
+      // A stock account holds shares, not dollars — take the source commodity, not the base unit.
+      name: r.targetAccountName ?? r.sourceName, unit: r.unitCode ?? fallbackUnit, isActive: true,
+      sourceId: r.sourceGuid, createdAt: ts, updatedAt: ts,
+    })));
+    // Seed with existing accounts' groups so children of a pre-existing matched account resolve correctly.
+    const seedGroups = new Map((await ds.getAccounts(plan.entityId)).map((a) => [a.id, a.accountGroupId]));
+    normalizeAccountGroupsToParent(created, seedGroups);
+    return { created, matched, skipped, guidToId, idOf: (guid: string) => guidToId.get(guid), fallbackUnit };
+  }
+
+  /** Units the books still lack, and the source's reference rates that aren't already stored. */
+  private async prepareUnitsAndRates(ds: DataService, plan: MergePlan): Promise<{ units: Unit[]; rates: Exchange[] }> {
+    // Units must exist before the accounts and transactions that reference them.
+    const existingUnits = new Set((await ds.getUnits()).map((u) => u.code));
+    const units: Unit[] = plan.units
+      .filter((c) => !existingUnits.has(c.id))
+      .map((c) => ({ code: c.id, name: c.name, symbol: c.symbol, unitType: c.unitType, displayDivisor: c.displayDivisor }));
+    const knownUnits = new Set([...existingUnits, ...units.map((u) => u.code)]);
+    // Reference rates for units we actually hold; skip quotes naming a unit we never created, and quotes already
+    // stored (re-importing a file must not duplicate its whole price database).
+    const rateKey = (r: { date: string; unitA: string; unitB: string; n: number; d: number }) => `${r.date}|${r.unitA}|${r.unitB}|${r.n}/${r.d}`;
+    const stored = new Set((await ds.getExchangeRates()).map((r) =>
+      rateKey({ date: r.date, unitA: r.unitA, unitB: r.unitB, n: r.rateNumerator, d: r.rateDenominator })));
+    const rates: Exchange[] = [];
+    for (const r of plan.rates) {
+      const key = rateKey({ date: r.date, unitA: r.unitA, unitB: r.unitB, n: r.numerator, d: r.denominator });
+      if (!knownUnits.has(r.unitA) || !knownUnits.has(r.unitB) || stored.has(key)) continue;
+      stored.add(key);
+      rates.push({
+        id: crypto.randomUUID(), date: r.date, unitA: r.unitA, unitB: r.unitB,
+        rateNumerator: r.numerator, rateDenominator: r.denominator, source: 'MARKET' as const, notes: r.source,
+      });
+    }
+    return { units, rates };
+  }
+
+  /**
+   * Non-interactive sync, for automation (`bonum sync`). `merge` is the import screen's plan and write, with
+   * every Incomplete transaction left out (never guessed at) and counted. `mirror` makes the entity identical to
+   * the source (see `mirror`). If writing into a NEW entity fails, the empty entity is removed again, as the
+   * screen does.
+   */
+  async sync(parsed: ParsedBooks, target: { entityId: string } | { entityName: string }, mode: SyncMode = 'merge'): Promise<SyncResult> {
     const ds = await this.data();
     const isNew = !('entityId' in target);
     const entityId = isNew ? await this.createOrGetEntity({ entityName: target.entityName }, parsed) : target.entityId;
     try {
+      if (mode === 'mirror') return { ...(await this.mirror(parsed, entityId)), created: isNew };
       const plan = await this.buildMergePlan(parsed, isNew ? null : entityId);
       const toWrite = plan.transactions.filter((t) => t.disposition === 'new');
       const result = plan.counts.new === 0 && !isNew
@@ -390,11 +397,126 @@ export class ImportService {
             transactionsDuplicate: plan.counts.exists, transactionsReview: [], errors: [] }
         : await this.executeMerge({ ...plan, entityId }, toWrite);
       if (result.errors.length) throw new Error(result.errors.join('; '));
-      return { ...result, created: isNew, incomplete: plan.counts.incomplete };
+      return { ...result, created: isNew, incomplete: plan.counts.incomplete,
+        transactionsUpdated: 0, transactionsDeleted: 0, accountsUpdated: 0, accountsDeleted: 0 };
     } catch (e) {
       if (isNew) await ds.deleteEntity(entityId).catch(() => { /* best effort; the error below matters */ });
       throw e;
     }
+  }
+
+  /**
+   * Make the entity identical to its source (design/specs/domain/import.md § Mirror). New source transactions
+   * are created; a transaction the source changed is replaced under its existing id; transactions the source
+   * no longer has are deleted, including ones created in Bonum. Accounts follow the source's renames and moves,
+   * and accounts nothing refers to any more are deleted. An unchanged source writes nothing.
+   *
+   * Steps, each atomic: (1) one bulk write: new and changed transactions, deletions, new accounts, renames;
+   * (2) account moves (moveAccountSubtree; a move can target an account created in step 1); (3) orphan
+   * accounts, children first. If a run fails part-way, the next run converges.
+   */
+  async mirror(parsed: ParsedBooks, entityId: string): Promise<Omit<SyncResult, 'created'>> {
+    const ds = await this.data();
+    const plan = { ...(await this.buildMergePlan(parsed, entityId)), entityId };
+    const ts = new Date().toISOString();
+    const accounts = await this.prepareAccounts(ds, plan, ts);
+
+    const storedTxns = await ds.getTransactions(entityId);
+    const storedEntries = new Map<string, Entry[]>();
+    for (const e of await ds.getEntriesForEntity(entityId)) {
+      (storedEntries.get(e.transactionId) ?? storedEntries.set(e.transactionId, []).get(e.transactionId)!).push(e);
+    }
+    const storedBySource = new Map(storedTxns.filter((t) => t.sourceId).map((t) => [t.sourceId!, t]));
+    const sourceTxnIds = new Set(parsed.transactions.map((t) => t.guid));
+
+    const transactions: Transaction[] = [];
+    const entries: Entry[] = [];
+    const deleteTransactionIds: string[] = [];
+    const kept: Transaction[] = []; // stored transactions that stay as they are
+    let created = 0, updated = 0, unchanged = 0, incomplete = 0;
+    const write = (rows: { txn: Transaction; entries: Entry[] }) => { transactions.push(rows.txn); entries.push(...rows.entries); };
+
+    for (const t of plan.transactions) {
+      const stored = storedBySource.get(t.sourceGuid);
+      if (t.disposition === 'new') {
+        const rows = buildTxnRows(t, crypto.randomUUID(), entityId, accounts.idOf, ts);
+        if (rows) { write(rows); created++; } else incomplete++;
+        continue;
+      }
+      if (!stored) { incomplete++; continue; } // incomplete and never imported: nothing to mirror yet
+      // Already imported: rebuild what it would be today and replace it only if that differs. A source change
+      // that leaves it unmappable or unbalanced keeps the stored version and is counted for review.
+      const rows = buildTxnRows(t, stored.id, entityId, accounts.idOf, ts, stored.createdAt);
+      const balanced = t.entries.reduce((sum, e) => sum + e.value, 0) === 0;
+      if (t.disposition === 'incomplete' || !rows || !balanced) { kept.push(stored); incomplete++; continue; }
+      if (sameTxn(rows, stored, storedEntries.get(stored.id) ?? [])) { kept.push(stored); unchanged++; continue; }
+      deleteTransactionIds.push(stored.id);
+      write(rows);
+      updated++;
+    }
+    // Orphans: stored transactions the source no longer has (or never had: created in Bonum).
+    let deleted = 0;
+    for (const t of storedTxns) {
+      if (!t.sourceId || !sourceTxnIds.has(t.sourceId)) { deleteTransactionIds.push(t.id); deleted++; }
+    }
+
+    // Accounts: renames and unit changes ride in the bulk write; moves come after it.
+    const storedAccounts = await ds.getAccounts(entityId);
+    const storedById = new Map(storedAccounts.map((a) => [a.id, a]));
+    const updateAccounts: Array<Pick<Account, 'id' | 'name' | 'unit'>> = [];
+    const moves: { id: string; groupId: string; parentId: string | null }[] = [];
+    for (const r of plan.resolved) {
+      const a = r.existingAccountId ? storedById.get(r.existingAccountId) : undefined;
+      if (!a || !r.sourcePlacement) continue;
+      const unit = r.unitCode ?? a.unit;
+      if (a.name !== r.sourcePlacement.name || a.unit !== unit) updateAccounts.push({ id: a.id, name: r.sourcePlacement.name, unit });
+      const parentId = r.sourcePlacement.parentSourceGuid ? accounts.idOf(r.sourcePlacement.parentSourceGuid) ?? null : null;
+      if ((a.parentId ?? null) !== parentId || (!parentId && a.accountGroupId !== r.sourcePlacement.groupId)) {
+        moves.push({ id: a.id, groupId: r.sourcePlacement.groupId, parentId });
+      }
+    }
+
+    const { units, rates } = await this.prepareUnitsAndRates(ds, plan);
+    const writes = transactions.length + deleteTransactionIds.length + accounts.created.length + updateAccounts.length
+      + units.length + rates.length;
+    if (writes) {
+      await ds.bulkImport({ units, accounts: accounts.created, transactions, entries, rates, deleteTransactionIds, updateAccounts });
+    }
+    // Moves, parents before children: a nested account takes its parent's group, so move the parent first.
+    for (const m of moves) {
+      const groupId = m.parentId ? (await ds.getAccount(m.parentId))?.accountGroupId ?? m.groupId : m.groupId;
+      await ds.moveAccountSubtree(m.id, groupId, m.parentId);
+    }
+
+    // Orphan accounts: in the entity but not in the source (or created in Bonum), once nothing that stays refers
+    // to them: no kept or newly written entry, and no remaining child account.
+    const sourceAccountIds = new Set([...accounts.guidToId.values()]);
+    const referenced = new Set<string>(entries.map((e) => e.accountId));
+    for (const t of kept) for (const e of storedEntries.get(t.id) ?? []) referenced.add(e.accountId);
+    const remaining = await ds.getAccounts(entityId);
+    const orphans = new Set(remaining.filter((a) => !sourceAccountIds.has(a.id) && !referenced.has(a.id)).map((a) => a.id));
+    let accountsDeleted = 0;
+    // Children first: delete every orphan with no remaining child account, and repeat until none is left that can go.
+    for (let progress = true; progress;) {
+      progress = false;
+      for (const id of [...orphans]) {
+        if (remaining.some((c) => c.parentId === id)) continue;
+        await ds.deleteAccount(id);
+        orphans.delete(id);
+        remaining.splice(remaining.findIndex((a) => a.id === id), 1);
+        accountsDeleted++;
+        progress = true;
+      }
+    }
+
+    log.data.info(`[Import] Mirror: +${created} ~${updated} -${deleted} txns (${unchanged} unchanged, ${incomplete} for review); `
+      + `+${accounts.created.length} ~${updateAccounts.length + moves.length} -${accountsDeleted} accounts`);
+    return {
+      entityId, accountsCreated: accounts.created.length, accountsMatched: accounts.matched, accountsSkipped: accounts.skipped,
+      transactionsImported: created, transactionsDuplicate: unchanged, transactionsReview: [], errors: [],
+      incomplete, transactionsUpdated: updated, transactionsDeleted: deleted,
+      accountsUpdated: updateAccounts.length + moves.length, accountsDeleted,
+    };
   }
 
   /**
@@ -407,6 +529,44 @@ export class ImportService {
     const toWrite = plan.transactions.filter((t) => t.disposition === 'new');
     return this.executeMerge(plan, toWrite);
   }
+}
+
+/**
+ * One source transaction as the rows Bonum stores, under `txnId` (fresh for a new transaction, the stored id when
+ * a mirror replaces one). Null when an entry's account isn't mapped. Merge and mirror both build rows here, so a
+ * mirror's "has it changed?" compares exactly what a merge would write.
+ */
+export function buildTxnRows(
+  t: PreviewTransaction, txnId: string, entityId: string, accountIdOf: (sourceGuid: string) => string | undefined,
+  ts: string, createdAt: string = ts,
+): { txn: Transaction; entries: Entry[] } | null {
+  const mapped = t.entries.map((e) => ({ e, accountId: accountIdOf(e.accountGuid) }));
+  if (mapped.some((m) => !m.accountId)) return null;
+  return {
+    txn: {
+      id: txnId, entityId, date: t.date, memo: t.description, reference: t.reference,
+      valueUnit: t.valueUnit, sourceId: t.sourceGuid, createdAt, updatedAt: ts,
+    },
+    entries: mapped.map(({ e, accountId }) => ({
+      id: crypto.randomUUID(), transactionId: txnId, accountId: accountId!, amount: e.amount,
+      // `value` is stored only where it differs from `amount` — i.e. where the account's unit is not the
+      // reckoning unit. Single-unit books leave the column null throughout.
+      value: t.valueUnit && e.value !== e.amount ? e.value : undefined,
+      note: e.note, sourceId: e.sourceGuid,
+      sourceReconcileState: e.reconcileState, sourceReconcileDate: e.reconcileDate,
+    })),
+  };
+}
+
+/** Whether stored rows already say what `rows` would write (ids and timestamps aside). */
+function sameTxn(rows: { txn: Transaction; entries: Entry[] }, stored: Transaction, storedEntries: Entry[]): boolean {
+  const s = (v: unknown) => (v === undefined || v === null ? '' : String(v));
+  const txnKey = (t: Transaction) => [t.date, s(t.memo), s(t.reference), s(t.valueUnit)].join('\u0001');
+  const entryKey = (e: Entry) => [s(e.sourceId), e.accountId, e.amount, s(e.value), s(e.note),
+    s(e.sourceReconcileState), s(e.sourceReconcileDate)].join('\u0001');
+  if (txnKey(rows.txn) !== txnKey(stored) || rows.entries.length !== storedEntries.length) return false;
+  const a = rows.entries.map(entryKey).sort(), b = storedEntries.map(entryKey).sort();
+  return a.every((k, i) => k === b[i]);
 }
 
 /** Order accounts so each parent precedes its children (satisfies the account.parent_id FK on insert). */

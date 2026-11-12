@@ -114,6 +114,12 @@ export interface Entry {
   note?: string;
   tagId?: string;
   reconciliationId?: string;
+  /** The source program's id for this line (GnuCash split GUID), when imported. */
+  sourceId?: string;
+  /** The source's reconcile flag, as imported while the source is authoritative (domain/import.md § Mirror). */
+  sourceReconcileState?: 'CLEARED' | 'RECONCILED';
+  /** The date the source reconciled this line. */
+  sourceReconcileDate?: string;
 }
 
 export interface Unit {
@@ -357,6 +363,8 @@ export interface DataService {
   
   // Entries (usually accessed via transaction)
   getEntries(transactionId: string): Promise<Entry[]>;
+  /** Every entry of an entity (import and mirror bookkeeping). */
+  getEntriesForEntity(entityId: string): Promise<Entry[]>;
   getEntriesForAccount(accountId: string, options?: {
     startDate?: string;
     endDate?: string;
@@ -413,5 +421,13 @@ export interface BulkImportData {
   transactions: Transaction[];
   entries: Entry[];
   rates?: Exchange[];          // imported price history (reference rates)
+  /**
+   * Mirror only (design/specs/domain/import.md § Mirror), applied in the same transaction, before the inserts:
+   * these transactions are deleted with their entries. A transaction that is replaced (changed in the source)
+   * is listed here AND in `transactions`, under the same id.
+   */
+  deleteTransactionIds?: string[];
+  /** Mirror only: existing accounts whose fields change (name, unit). Moves go through moveAccountSubtree. */
+  updateAccounts?: Array<Pick<Account, 'id' | 'name' | 'unit'>>;
 }
 

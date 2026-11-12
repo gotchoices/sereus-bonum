@@ -137,10 +137,16 @@ create table entry (
   note text null,
   tag_id text null,
   reconciliation_id text null,
+  -- Source identity and reconcile state, while another program is authoritative (design/specs/domain/import.md
+  -- § Mirror): the source's id for this line (GnuCash split GUID), and its reconcile flag + date as imported.
+  source_id text null,
+  source_reconcile_state text null,  -- 'CLEARED' or 'RECONCILED' (null: not reconciled in the source)
+  source_reconcile_date text null,
   constraint fk_entry_txn foreign key (txn_id) references txn(id),
   constraint fk_entry_account foreign key (account_id) references account(id),
   constraint fk_entry_tag foreign key (tag_id) references tag(id),
-  constraint fk_entry_recon foreign key (reconciliation_id) references reconciliation(id)
+  constraint fk_entry_recon foreign key (reconciliation_id) references reconciliation(id),
+  constraint chk_entry_source_reconcile check (source_reconcile_state is null or source_reconcile_state in ('CLEARED','RECONCILED'))
 );
 
 -- Reference rates ONLY: observed quotes used to value holdings at report time. Transaction-time

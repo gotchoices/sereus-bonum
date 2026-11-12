@@ -102,7 +102,10 @@ CREATE TABLE IF NOT EXISTS entry (
   value INTEGER,            -- Same entry restated in txn.value_unit; NULL = "same as amount"
   note TEXT,
   tag_id TEXT REFERENCES tag(id),
-  reconciliation_id TEXT REFERENCES reconciliation(id)
+  reconciliation_id TEXT REFERENCES reconciliation(id),
+  source_id TEXT,
+  source_reconcile_state TEXT,
+  source_reconcile_date TEXT
 );
 
 -- Reconciliations

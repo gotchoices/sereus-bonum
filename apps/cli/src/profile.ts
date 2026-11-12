@@ -22,6 +22,8 @@ export interface BookConfig {
 export interface SyncRecord {
   at: string;
   created: number;
+  updated: number;
+  deleted: number;
   existing: number;
   incomplete: number;
   ms: number;
