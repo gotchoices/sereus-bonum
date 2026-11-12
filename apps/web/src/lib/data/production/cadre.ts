@@ -18,11 +18,10 @@ import {
   type OptimysticWebDBHandle,
 } from '@optimystic/db-p2p-storage-web';
 import type { Database } from '@quereus/quereus';
+import { SAPP_ID, SAPP_VERSION } from '@bonum/core';
 import { log } from '$lib/logger';
 import SCHEMA_QSQL from './schema.qsql?raw';
 
-const SAPP_ID = 'org.sereus.bonum';
-const SAPP_VERSION = '1.0';
 const PARTY_ID_KEY = 'bonum-party-id';
 const STRAND_ID_KEY = 'bonum-strand-id';
 const DB_PREFIX = 'optimystic-';

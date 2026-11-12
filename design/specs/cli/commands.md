@@ -5,7 +5,8 @@ It is a client of the same engine as the web app: every command is one or a few 
 so the CLI and the browser agree on balances, merges and reports by construction.
 
 What it is for:
-- **Automation:** keeping Bonum in step with GnuCash, scheduled backups, scheduled reports.
+- **Automation:** keeping Bonum in step with GnuCash (or another program), scheduled backups,
+  scheduled reports.
 - **SQL:** ad-hoc queries and custom reports against the books.
 - **Being an always-on member of your cadre**, so your other devices have a peer to sync with.
 
@@ -65,12 +66,17 @@ the books remain on your other devices.
 | `entities` | `row  id  name  baseUnit  accounts  transactions  lastEntryDate` |
 | `accounts <entity>` | The chart of accounts with balances |
 
-### GnuCash sync
+### Sync from another program
 
 | Command | Does |
 |---|---|
-| `sync [<book>…]` | Bring each configured entity in line with its GnuCash file (all books, or the ones named) |
-| `import <file.gnucash> --entity <name>` | One-off merge (add-only) of a single file; creates the entity if needed |
+| `sync [<book>…]` | Bring each configured entity in line with its source file (all books, or the ones named). Paused books are skipped |
+| `pause [<book>…]` · `resume [<book>…]` | Stop or restart syncing a book (or all books) while you try things out in Bonum. `status` shows what is paused |
+| `import <file> --entity <name>` | One-off merge (add-only) of a single file; creates the entity if needed |
+| `sources` | The source formats this installation can read (`gnucash` today) |
+
+Each source format is an optional module ([domain/import.md](../domain/import.md) § Purpose). The
+CLI reads whichever ones are installed, and every command here works the same for each of them.
 
 `books.yaml` lists the books to keep in step:
 
@@ -78,6 +84,7 @@ the books remain on your other devices.
 books:
   - file: /home/kyle/books/Kyle.gnucash
     entity: Kyle
+    source: gnucash               # optional when the extension says it
     strand: Kyle's books          # where the entity lives (strand profiles)
   - file: /home/kyle/books/Rental.gnucash
     entity: Rental Property
@@ -85,17 +92,15 @@ books:
 ```
 
 - **Mirror is the default** ([domain/import.md](../domain/import.md) § Mirror). The entity is kept
-  identical to the GnuCash file: new transactions are created, changed ones updated, and orphans
-  deleted, including transactions and accounts created in Bonum. `mode: merge` makes a book add-only.
+  identical to its source: new transactions are created, changed ones updated, and orphans deleted,
+  including transactions and accounts created in Bonum. Reconcile state comes from the source.
+  `mode: merge` makes a book add-only.
+- **Writes in Bonum to a mirrored entity are throwaway.** The next sync replaces them, with no
+  safety stop. Use `pause` to keep them while you test.
 - One sync is all-or-nothing per book, and an unchanged file writes nothing.
-- Per book it prints `book  entity  created  updated  deleted  unchanged  incomplete  unreconciled  ms`.
-- **Safety stop:** a sync that would delete more than 5% of an entity's transactions writes nothing,
-  reports, and exits with code 3, unless it is re-run with `--confirm-deletes`. A snapshot is taken
-  before any sync that deletes.
+- Per book it prints `book  entity  created  updated  deleted  unchanged  incomplete  ms`.
 - **Incomplete** transactions (an unresolved account, for example) are not guessed at. They are counted,
   left unwritten, and finished later in the web app's import review. Exit code 3 says some were left.
-- **Un-reconciled** counts reconciled entries that the sync changed or removed, so their statements
-  can be reviewed.
 - A first sync of a book whose accounts can't all be resolved automatically stops and asks you to map
   it once in the web app. Later syncs reuse that mapping.
 - A GnuCash file that is locked (GnuCash has it open) is read anyway. A file mid-save is detected
@@ -153,7 +158,7 @@ screens. See [domain/interfaces.md](../domain/interfaces.md) § Devices and memb
 | 0 | Success |
 | 1 | Error (message on stderr) |
 | 2 | Usage error |
-| 3 | Done, with items left for review (sync: incomplete transactions, un-reconciled entries, or a safety stop) |
+| 3 | Done, with items left for review (sync: incomplete transactions) |
 | 4 | Unknown or ambiguous name (candidates listed) |
 | 5 | Books unavailable (profile locked by another process, strand not reachable within `--wait`) |
 

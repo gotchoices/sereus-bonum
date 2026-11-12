@@ -554,10 +554,16 @@ unit, regression, tripwires, e2e and the p2p smoke. Sereus blockers go to
 [sereus-findings.md](./sereus-findings.md) as repros; nothing is posted without approval.
 Specs: [cli/commands.md](../design/specs/cli/commands.md), [domain/interfaces.md](../design/specs/domain/interfaces.md)
 § Devices and members; story: [cli/01-gnucash-mirror.md](../design/stories/cli/01-gnucash-mirror.md).
-- ⬜ **J1 Workspace root + core skeleton.** Root `package.json` (workspaces `packages/*`, `apps/cli`,
-  `test/stack`), `packages/core` (`@bonum/core`, private, ESM, tsc, vitest). Web depends on it with
-  `link:`, consuming `dist/`, with Vite `resolve.dedupe` on the core's peer list and a build check for
-  duplicate `@serfab/cadre-core` / `@libp2p/interface`.
+- ✅ **J1 Workspace root + core skeleton (2026-11-11).** Root `package.json` (yarn 4.3.1, workspaces
+  `packages/*`; `apps/cli` and `test/stack` join when they exist), `packages/core` (`@bonum/core`:
+  private, ESM, tsc → `dist/`, vitest) holding `protocol` (sApp id + version, now imported by
+  `cadre.ts`). Web: `"@bonum/core": "link:../../packages/core"`. `yarn core` builds it, and
+  `dev*`/`build`/`check`/`test:unit` run it first. Vite `resolve.dedupe` reads the core's
+  `peerDependencies` (empty until J3). A build check (`singleStackCopy` in `vite.config.ts`) fails if
+  `@serfab/cadre-core` or `@libp2p/interface` is bundled twice. **On its first run it caught three
+  copies of `@libp2p/interface`** (3.3.0, plus 3.2.5 nested under `@chainsafe/libp2p-noise` and
+  `-yamux`), fixed with a `resolutions` pin like chat's. Gates green: check, unit 102, build, e2e 4/4,
+  regression 7/7 (tripwires unchanged), and the p2p smoke, now kept as `scripts/p2p-smoke.mjs`.
 - ⬜ **J2 Pure modules into the core.** The model (`data/types.ts`), report math, a host-configured
   logger, and the import parser (pure-JS XML in place of `DOMParser`; bytes in, not `File`). Then merge
   and native dump/restore. `$lib/data` and `$lib/import` become re-exports, so screens don't change.
@@ -579,11 +585,13 @@ Specs: [cli/commands.md](../design/specs/cli/commands.md), [domain/interfaces.md
   screen first (`web/screens/sereus.md`).
 - ⬜ **J7 Always-on + automation.** `bonum serve` (systemd unit), cron recipes for `sync` and
   `backup`.
-- ⬜ **Mirror sync (decided 2026-11-11: mirror GnuCash exactly, deleting orphans).** Spec:
-  `domain/import.md` § Mirror. Needs `entry.source_id` (split GUID) at the next `SCHEMA_VERSION` bump,
-  update-in-place keyed by split GUID, orphan deletion, un-reconcile reporting, and the 5%
-  delete safety stop with a snapshot first. The merge engine is shared, so it lands in web import and
-  `bonum sync` alike. Do it with J4, so the side-by-side month starts on exact mirrors.
+- ⬜ **Mirror sync (decided 2026-11-11: mirror the source exactly, deleting orphans).** Spec:
+  `domain/import.md` § Mirror. Sources are optional modules (GnuCash now, QuickBooks possible) over one
+  generic merge/mirror engine. Needs `entry.source_id` (the source's line id: GnuCash split GUID) and
+  the source's reconcile state per entry, at the next `SCHEMA_VERSION` bump. Then update-in-place keyed
+  by entry identity, orphan deletion, and `pause`/`resume` per book. No safety stop: mirrored writes
+  are throwaway until the switch. The engine is shared, so it lands in web import and `bonum sync`
+  alike. Do it with J4, so the side-by-side month starts on exact mirrors.
 - ⬜ **J8 Sharing with other people.** Closed strands, strand invitations, additive-only migrations,
   `created_by` attribution. Story `web/10-sharing.md`. Entities ↔ strands is decided (any number of
   entities per strand; the app reaches many strands; the user picks the strand: app-family.md § Cadre

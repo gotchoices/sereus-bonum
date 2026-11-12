@@ -76,6 +76,12 @@ __metadata:
   languageName: node
   linkType: hard
 
+"@bonum/core@link:../../packages/core::locator=web%40workspace%3A.":
+  version: 0.0.0-use.local
+  resolution: "@bonum/core@link:../../packages/core::locator=web%40workspace%3A."
+  languageName: node
+  linkType: soft
+
 "@chainsafe/as-chacha20poly1305@npm:^0.1.0":
   version: 0.1.0
   resolution: "@chainsafe/as-chacha20poly1305@npm:0.1.0"
@@ -574,7 +580,7 @@ __metadata:
   languageName: node
   linkType: hard
 
-"@libp2p/interface@npm:3.3.0, @libp2p/interface@npm:^3.3.0":
+"@libp2p/interface@npm:3.3.0":
   version: 3.3.0
   resolution: "@libp2p/interface@npm:3.3.0"
   dependencies:
@@ -585,20 +591,6 @@ __metadata:
     progress-events: "npm:^1.1.0"
     uint8arraylist: "npm:^3.0.2"
   checksum: 10c0/37f622c68fb359d05559188014846a180bfcd1ae70e31477e2f89d881c36cdb33ce692f0c858cd1366e5d3ba7450e05588113c44a91600509179ab3d4450a262
-  languageName: node
-  linkType: hard
-
-"@libp2p/interface@npm:^3.0.0, @libp2p/interface@npm:^3.1.0, @libp2p/interface@npm:^3.2.5":
-  version: 3.2.5
-  resolution: "@libp2p/interface@npm:3.2.5"
-  dependencies:
-    "@multiformats/dns": "npm:^1.0.6"
-    "@multiformats/multiaddr": "npm:^13.0.3"
-    main-event: "npm:^1.0.1"
-    multiformats: "npm:^14.0.0"
-    progress-events: "npm:^1.1.0"
-    uint8arraylist: "npm:^3.0.2"
-  checksum: 10c0/d3d2ee1620276c6df73c5c6e3b27a1a4f2aaf8302619342b5e041020021f4744e12cd53fc47da2444f1710c99ddf4c825a114107747c58ef8ccbc9429e60e8cc
   languageName: node
   linkType: hard
 
@@ -4132,6 +4124,7 @@ __metadata:
     "@ai-sdk/anthropic": "npm:^2.0.56"
     "@ai-sdk/google": "npm:^2.0.46"
     "@ai-sdk/openai": "npm:^2.0.86"
+    "@bonum/core": "link:../../packages/core"
     "@libp2p/crypto": "npm:^5.1.23"
     "@libp2p/interface": "npm:3.3.0"
     "@libp2p/peer-id": "npm:6.0.15"

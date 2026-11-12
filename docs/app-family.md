@@ -98,7 +98,8 @@ The repo follows chat's conventions, for chat's reasons:
 | `protocol` | The executable schema (`schema.qsql`), sApp id and version, the native-books file format | `data/production/schema.qsql`, `import/native.ts` (format) |
 | `model` | The `DataService` interface and the domain types | `data/types.ts` |
 | `engine` | The Quereus implementation: queries, writes, balance MVs, seeding, the local schema-version check | `data/production/{service,db,seed}.ts` |
-| `import` | GnuCash parsing (pure-JS XML), the merge plan and its execution, native dump and restore. Takes bytes or text, not a browser `File` | `import/*` |
+| `import` | The generic merge/mirror engine and native dump/restore, plus a source-module interface. Takes bytes or text, not a browser `File` | `import/{import-service,native,types}.ts` |
+| `import/gnucash` | The GnuCash source module (pure-JS XML parsing). Optional: an app includes the sources it wants, and QuickBooks would be a sibling module | `import/gnucash-parser.ts` |
 | `report` | Pure report math: conversion, entry math, presentation | `report/{convert,entry-math,format,present}.ts` |
 | `log` | A small logger; the host sets the level and the sink | `logger.ts` |
 | `testing` | A Node host over a LevelDB store, and contract tests every store must pass | new |

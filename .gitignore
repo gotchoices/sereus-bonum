@@ -27,3 +27,11 @@ build/
 .DS_Store
 Thumbs.db
 
+
+# Yarn: keep only what a checkout needs (as in chat). apps/web still tracks its own install-state.gz.
+.yarn/*
+!.yarn/patches
+!.yarn/plugins
+!.yarn/releases
+!.yarn/sdks
+!.yarn/versions

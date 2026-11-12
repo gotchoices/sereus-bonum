@@ -28,13 +28,15 @@ Alternative Path A: A transaction needs review
 2.1. A GnuCash transaction uses an account Bonum can't resolve. `bonum sync` writes everything else,
      reports one incomplete transaction, and exits with code 3. Kyle finishes it in the web app.
 
-Alternative Path B: Recovering from a bad merge
-5.1. A sync goes wrong and the bad data replicates to the browser. Kyle restores last night's snapshot
-     with `bonum restore` instead.
+Alternative Path B: Recovering from a bad sync
+5.1. A sync goes wrong (a bug, or the wrong file). While GnuCash is authoritative, the fix is to correct
+     the cause and sync again. Snapshots matter after the switch, when Bonum's books are the only copy.
 
-Alternative Path C: An edit in GnuCash touches a reconciled entry
-5.2. Kyle fixes a typo'd amount in GnuCash on a transaction he already reconciled in Bonum. The next sync
-     updates it, un-reconciles that entry and reports it, so he reviews that statement again.
+Alternative Path C: Trying out reconciliation in Bonum
+5.2. Kyle wants to try Bonum's reconcile flow on last month's statement without the nightly sync undoing
+     it. He runs `bonum pause Kyle`, reconciles in the web app, compares with GnuCash, and runs
+     `bonum resume Kyle` when done. The next sync puts the books back to GnuCash's state, including
+     GnuCash's own reconcile flags.
 
 ## Acceptance Criteria
 - [ ] All configured books stay current without manual imports.
@@ -51,4 +53,5 @@ Alternative Path C: An edit in GnuCash touches a reconciled entry
 
 ## Notes
 - Mirrored books are GnuCash-authoritative: changes and deletions flow through, and edits made in Bonum
-  to a mirrored entity are overwritten ([domain/import.md](../../specs/domain/import.md) § Mirror).
+  to a mirrored entity are throwaway until the switch ([domain/import.md](../../specs/domain/import.md)
+  § Mirror). Reconcile state is GnuCash's.

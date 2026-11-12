@@ -9,6 +9,11 @@ per-target import wizard UI lives in its screen spec (web: [import screen](../we
 Import accounting data from external sources — either complete books (creates a new entity) or
 transaction files (adds to an existing entity).
 
+**Sources are optional modules.** Bonum's core knows how to merge and mirror books, and each source
+format (GnuCash, QuickBooks, a bank's OFX…) is a separate module that only reads its format and hands
+over source accounts and transactions with stable source identities. An installation includes only the
+sources it needs, and a new source needs no change to the merge or mirror rules below.
+
 ---
 
 ## Two Import Modes
@@ -139,10 +144,11 @@ can override a classification. The per-target preview UI lives in the screen spe
 - The whole merge is atomic — on failure nothing is written and the review is preserved for retry.
 - Re-importing an unchanged source writes nothing.
 
-### Mirror (keeping Bonum identical to GnuCash)
+### Mirror (keeping Bonum identical to its source)
 
-A book can be **mirrored**: the source file is authoritative and the entity is kept identical to it.
-This is what lets someone run GnuCash and Bonum side by side until they switch. A mirrored sync applies,
+A book can be **mirrored**: the source file (GnuCash today, QuickBooks or another program later) is
+authoritative and the entity is kept identical to it. This is what lets someone run their old program
+and Bonum side by side until they switch. A mirrored sync applies,
 in one atomic step:
 
 - **New** source transactions and accounts → created, as in a merge.
@@ -157,13 +163,13 @@ Rules:
 - **Mirroring is per book.** It is chosen when the book is configured and shown on the entity, so the
   user knows Bonum-side edits there won't survive the next sync. A merge-only import remains available
   for sources that aren't authoritative.
-- **Bonum-only records survive** when the entries they attach to survive. A reconciliation, for
-  example, keeps every entry whose source split still exists unchanged. If a mirrored change alters or
-  deletes a reconciled entry, the entry is un-reconciled, and the sync reports it so the statement can
-  be reviewed.
-- **Safety:** if a sync would delete more than a small share of the entity (say 5% of transactions),
-  it stops and reports instead, unless confirmed. A wrong or truncated file must not empty the books. A
-  snapshot is taken before any mirrored sync that deletes.
+- **Reconciliation state comes from the source.** While the source is authoritative, each entry
+  carries its source's reconcile state (GnuCash: per split, not reconciled / cleared / reconciled, with
+  the reconcile date). Reconciliation done in Bonum on a mirrored entity is for trying things out:
+  like any other Bonum-side write there, the next sync replaces it.
+- **Mirrored writes are throwaway.** Anything written in Bonum to a mirrored entity is lost on the next
+  sync, by design. There is no safety stop on deletions. To keep test writes for a while, pause the
+  book's sync (or all syncs) and resume it later.
 - **Incomplete** source transactions are not guessed at, in a mirror or a merge. They are left for
   review and reported.
 
@@ -171,8 +177,10 @@ Rules:
 
 Source identities are stored with the records Bonum creates, so later imports classify correctly:
 - **Transaction identity** (GnuCash GUID / OFX FITID) stored with each created transaction.
-- **Split identity** (GnuCash split GUID) stored with each created entry. A mirror uses it to update a
-  transaction in place while keeping Bonum-only links (reconciliation) on entries that didn't change.
+- **Entry identity** (the source's own id for one line of a transaction: GnuCash split GUID,
+  QuickBooks line id) stored with each created entry, so a mirror can update a transaction in place.
+  Like the other identities it is source-neutral: a source module supplies whatever stable id its
+  format has.
 - **Account identity** (source account GUID) stored with each created account — so a repeat import
   finds every source account already resolved and **skips the mapping step**.
 

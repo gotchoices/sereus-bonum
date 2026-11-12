@@ -3,16 +3,17 @@
   "version": "0.0.1",
   "private": true,
   "scripts": {
-    "dev": "vite dev",
-    "dev:quereus": "VITE_BACKEND=quereus-local vite dev",
-    "dev:p2p": "VITE_BACKEND=quereus-p2p vite dev",
-    "dev:mock": "VITE_BACKEND=mock vite dev",
-    "build": "vite build",
+    "core": "cd ../../packages/core && yarn build",
+    "dev": "yarn core && vite dev",
+    "dev:quereus": "yarn core && VITE_BACKEND=quereus-local vite dev",
+    "dev:p2p": "yarn core && VITE_BACKEND=quereus-p2p vite dev",
+    "dev:mock": "yarn core && VITE_BACKEND=mock vite dev",
+    "build": "yarn core && vite build",
     "preview": "vite preview",
-    "check": "svelte-kit sync && svelte-check --tsconfig ./tsconfig.json",
+    "check": "yarn core && svelte-kit sync && svelte-check --tsconfig ./tsconfig.json",
     "check:watch": "svelte-kit sync && svelte-check --tsconfig ./tsconfig.json --watch",
     "postinstall": "cp node_modules/sql.js/dist/sql-wasm.wasm static/",
-    "test:unit": "TZ=UTC vitest run",
+    "test:unit": "yarn core && TZ=UTC vitest run",
     "perf": "node perf/run.mjs",
     "test": "yarn test:unit && yarn test:e2e",
     "test:e2e": "playwright test",
@@ -23,6 +24,7 @@
     "@ai-sdk/anthropic": "^2.0.56",
     "@ai-sdk/google": "^2.0.46",
     "@ai-sdk/openai": "^2.0.86",
+    "@bonum/core": "link:../../packages/core",
     "@libp2p/crypto": "^5.1.23",
     "@libp2p/interface": "3.3.0",
     "@libp2p/peer-id": "6.0.15",
@@ -74,7 +76,8 @@
     "@optimystic/db-p2p-storage-web": "^1.26.0",
     "@optimystic/quereus-plugin-optimystic": "^1.26.0",
     "@optimystic/quereus-plugin-crypto": "^1.26.0",
-    "@serfab/cadre-core": "^1.22.0"
+    "@serfab/cadre-core": "^1.22.0",
+    "@libp2p/interface": "3.3.0"
   },
   "type": "module"
 }

@@ -1,0 +1,8 @@
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    // The published code must not lean on Node's globals: the core runs in browsers and on phones too.
+    "types": []
+  },
+  "exclude": ["src/**/*.test.ts", "src/testing"]
+}
