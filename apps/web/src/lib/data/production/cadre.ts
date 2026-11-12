@@ -18,27 +18,15 @@ import {
   type OptimysticWebDBHandle,
 } from '@optimystic/db-p2p-storage-web';
 import type { Database } from '@quereus/quereus';
-import { SAPP_ID, SAPP_VERSION } from '@bonum/core';
+import { SAPP_ID, SAPP_VERSION, appSchemaDDL } from '@bonum/core';
 import { log } from '$lib/logger';
-import SCHEMA_QSQL from './schema.qsql?raw';
 
 const PARTY_ID_KEY = 'bonum-party-id';
 const STRAND_ID_KEY = 'bonum-strand-id';
 const DB_PREFIX = 'optimystic-';
 
-// StrandDatabase re-wraps the sApp schema in `declare schema App { ... }; apply schema App;`.
-// Our schema.qsql is plain DDL (`create table …;`, `create index …;`); a declared schema's
-// items take no `create` prefix — `table`, `index`, `unique index`, `view`, `materialized view`,
-// `assertion`. Strip it from every item, not just tables: the parser keeps a `create index` it
-// doesn't model as an ignored placeholder, which older plugin-sereus applied as a silent no-op
-// (the strand ran with NO secondary indexes); ≥1.x refuses the schema instead.
-function innerDDL(sql: string): string {
-  return sql
-    .split('\n').filter((l) => !l.trim().startsWith('--')).join('\n')
-    .replace(/\bcreate\s+(?=(?:unique\s+)?index\b|table\b|(?:materialized\s+)?view\b|assertion\b)/gi, '')
-    .trim();
-}
-const BONUM_SCHEMA_DDL = innerDDL(SCHEMA_QSQL);
+// The strand form of the schema (`create` stripped from every item): @bonum/core protocol/schema.ts.
+const BONUM_SCHEMA_DDL = appSchemaDDL();
 
 function getOrCreate(key: string): string {
   let v = localStorage.getItem(key);

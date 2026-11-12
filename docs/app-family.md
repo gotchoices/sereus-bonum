@@ -113,23 +113,30 @@ whether it moves into the core, or is retired, is decided later.
 What an app supplies to create the model:
 
 ```ts
-interface BonumHost {
+// @bonum/core/engine (host.ts), as built in J3
+interface EngineOptions {
   store: LocalStore | StrandStore;
-  parseXml: ParseXml;                  // XML for source modules: browser DOMParser; @xmldom/xmldom in Node
-  slot(name: SlotName): DurableSlot;   // device-local state: chosen entity, last sync, …
-  log?: LogSink;
+  seed?: SeedOptions;                  // demo entities / transactions for new books (web demo; off for the CLI)
 }
 
 interface LocalStore {                 // quereus-local today; LevelDB under the CLI
   kind: 'local';
-  open(): Promise<Database>;           // the app registers its store plugin and returns the Database
-}
+  plugin: () => Promise<StorePlugin>;  // the Quereus store plugin, loaded lazily
+  config: Record<string, unknown>;     // e.g. { databaseName: 'bonum' } or { basePath }
+}                                      // the engine registers it, rehydrates, checks the schema version, seeds
 
 interface StrandStore {
   kind: 'strand';
-  node: NodeHost;                      // chat's NodeHost: ensureStarted, on(...), relays, onRebuilt
-}                                      // the model opens every bonum strand the node attaches
+  open: () => Promise<Database>;       // the app's node starts / joins the strand and hands over its database
+  close?: () => Promise<void>;
+  founder: boolean;                    // only a founder seeds, and only an empty strand
+}
 ```
+
+Other host capabilities arrive the same way: `parseXml` for source modules (browser `DOMParser`, or
+`@xmldom/xmldom` in Node), and the log level and sink (`configureLog`). **J5** grows `StrandStore` into
+chat's `NodeHost` (`ensureStarted`, `on(...)`, relays, `onRebuilt`), so the model can open every Bonum strand
+the node attaches.
 
 - **`NodeHost` is chat's interface as-is**, so a host written for one family fits the other.
   - **Web:** a wrapper over a `CadreNode` the app builds, after `sereus/packages/reference-app-web/src/lib/cadre-web.ts`.

@@ -133,7 +133,7 @@ costs Bonum is shaped around (see `docs/quereus-workarounds.md`).
   - **Correctness on the real engine** — balance-sheet identity, `account balance == ledger sum` (Part A's
     integrity check runs on `mock`; this re-checks the production path).
   - **Query economy** — via `resetQueryStats()`/`getQueryStats()` on the probe (counters live in
-    `production/db.ts` `all/get/run`): a DataService op must issue a **size-INDEPENDENT** number of queries. A
+    `packages/core/src/engine/sql.ts` `all/get/run`): a DataService op must issue a **size-INDEPENDENT** number of queries. A
     per-row query regressing to O(rows) trips the guard, with no reliance on timing.
 - **Workaround tripwires (planned):** each entry in `docs/quereus-workarounds.md` (W1–W8) gets a same-run
   **ratio** assertion — the workaround still beats the naive path (justifies keeping it) and flips when the

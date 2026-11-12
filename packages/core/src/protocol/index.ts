@@ -6,3 +6,6 @@ export const SAPP_ID = 'org.sereus.bonum';
 
 /** The sApp version carried in a strand's app config. */
 export const SAPP_VERSION = '1.0';
+
+export * from './schema.js';
+export * from './catalog.js';

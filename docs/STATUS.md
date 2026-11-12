@@ -584,9 +584,33 @@ Specs: [cli/commands.md](../design/specs/cli/commands.md), [domain/interfaces.md
     `scripts/test-gnucash.mjs` predated the Review & Merge screen and is now updated.
   - **Dev fix:** the core builds with `tsc -b` (incremental), so `yarn core` writes nothing when nothing
     changed. Before, every `yarn dev` rewrote `dist/` and reloaded every other running dev server.
-- ⬜ **J3 Engine into the core, behind the host.** `production/{service,db,seed}.ts` take a
-  `BonumHost` (`LocalStore` | `StrandStore`). Web supplies IndexedDB for local, and its current cadre
-  node as a strand store. Founding and seeding become explicit, never "empty database ⇒ seed".
+- ✅ **J3 Engine into the core, behind the host (2026-11-11).** `@bonum/core/engine`:
+  - **Layout:** `service.ts` (the `QuereusDataService`, moved with history), `sql.ts` (query helpers,
+    economy counters, MV definitions), `local.ts` (today's `initLocal`: plugin registration, catalog
+    rehydrate, schema-version rebuild, seed, MVs), `strand.ts`, `seed.ts`, `demo.ts` and `host.ts`.
+    `createDataService({ store, seed })` builds it.
+  - **Stores:** the host passes a `LocalStore` (a store plugin plus its config) or a `StrandStore`
+    (`open`, `close`, `founder`).
+  - **Seeding is explicit.** A local store seeds when it founds new books. A strand seeds only if
+    `founder` and empty, so a joiner never writes before its first sync. Demo entities and transactions
+    are `SeedOptions`: the web keeps its two demo entities, and the CLI will pass none.
+  - **Protocol additions:** the schema is now `packages/core/schema/schema.qsql`. Codegen writes it to
+    a TS string, only when it changed, so incremental builds stay no-ops. Also `SCHEMA_VERSION`,
+    `splitStatements`, `appSchemaDDL` (the strand form, formerly `innerDDL` in `cadre.ts`), and the
+    base catalog (`UNITS`, `ACCOUNT_GROUPS`).
+  - **Web side:** `production/service.ts` is now just host wiring (IndexedDB plugin, or the cadre
+    node with `founder: true`). The dev probe reads the service's own database. `@quereus/quereus`
+    joins the deduped peers and the single-copy build check.
+  - **Fixed on the way:** the `VITE_DEBUG_DATA` demo-transaction seed omitted the entry's
+    `entity_id`/`date`/`period`, so it would have failed against v9's `NOT NULL`, and it never set
+    `entry_periods`.
+  - **New Node tests** (`engine/engine.test.ts`): the real data service over Quereus's in-memory table
+    module (catalog seed, a balanced transaction on the balance sheet before and after its date, an
+    unbalanced one refused, demo seeding on request). MVs work there too, with no fallback.
+  - **Gates:** check, unit 22 web + 86 core, build (one Quereus copy), e2e 4/4, regression 7/7
+    (tripwires unchanged), the p2p smoke, local fresh boot then reopen (rehydrate only, ~80 ms), the
+    `VITE_DEBUG_DATA` demo books (balanced, periods set), and the UI import of Kyle.gnucash (18,414
+    txns, 0 unbalanced).
 - ⬜ **J4 CLI on a local store.** `apps/cli` over LevelDB: `init`, `entities`, `import`, `sync` +
   `books.yaml`, `sql`, `report`, `export`/`backup`/`restore`. Check: Kyle's books synced by the CLI
   give the same balance sheets as the web app. Port a slice of the regression suite to Node: faster,

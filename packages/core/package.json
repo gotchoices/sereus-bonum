@@ -31,21 +31,30 @@
       "types": "./dist/log/index.d.ts",
       "default": "./dist/log/index.js"
     },
-    "./package.json": "./package.json"
+    "./package.json": "./package.json",
+    "./engine": {
+      "types": "./dist/engine/index.d.ts",
+      "default": "./dist/engine/index.js"
+    }
   },
   "files": [
     "dist"
   ],
   "scripts": {
-    "build": "tsc -b tsconfig.build.json",
-    "watch": "tsc -b tsconfig.build.json --watch",
-    "typecheck": "tsc -p tsconfig.json --noEmit",
-    "test": "vitest run"
+    "codegen": "node scripts/gen-schema.mjs",
+    "build": "node scripts/gen-schema.mjs && tsc -b tsconfig.build.json",
+    "watch": "node scripts/gen-schema.mjs && tsc -b tsconfig.build.json --watch",
+    "typecheck": "node scripts/gen-schema.mjs && tsc -p tsconfig.json --noEmit",
+    "test": "node scripts/gen-schema.mjs && vitest run"
   },
   "dependencies": {
     "pako": "^2.1.0"
   },
+  "peerDependencies": {
+    "@quereus/quereus": "^5.4.0"
+  },
   "devDependencies": {
+    "@quereus/quereus": "5.4.0",
     "@types/node": "^24.0.0",
     "@types/pako": "^2.0.4",
     "@xmldom/xmldom": "^0.9.8",

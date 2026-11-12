@@ -90,7 +90,7 @@ issues reference it; treat the classification above as authoritative, not the "w
 ## Register
 
 ### W1 — JS-side joins instead of SQL JOINs  *(PARTIALLY REVERTED on 4.12.1)*
-**Where:** `production/service.ts` (`getLedgerEntries`, `entriesByTxn`, `buildAccountDir`)
+**Where:** `packages/core/src/engine/service.ts` (`getLedgerEntries`, `entriesByTxn`, `buildAccountDir`)
 **Instead of:** `entry ⋈ txn ⋈ account` in SQL.
 **Why:** join keys aren't pushed into the store; a correlated join re-executes the inner side per outer
 row, each an awaited IndexedDB transaction. Measured ~140× slower than joining in JS.
@@ -131,7 +131,7 @@ read shape that is fast (~7 ms), so month buckets are how we express a date rang
 once joins are cheap (W1).
 
 ### W3 — Month-bucket decomposition of date ranges
-**Where:** `production/service.ts` `getBalanceSheet` (`balanceAsOf`, forward/backward regimes).
+**Where:** `packages/core/src/engine/service.ts` `getBalanceSheet` (`balanceAsOf`, forward/backward regimes).
 **Instead of:** `WHERE entity_id = ? AND date <= ?` / `period < ?`.
 **Why:** **no range seeks.** An inequality on the leading indexed column becomes a post-filter, so a
 range degrades to "seek the non-selective prefix → walk everything → filter in JS". Measured: 4,499 ms
@@ -220,7 +220,7 @@ subquery workaround (materialized account_id IN list) stays — same semi-join g
 re-disable if it climbs back toward ~35 ms/row).
 
 ### W8 — `splitStatements` splits `.qsql` on `;` and strips only whole-line comments
-**Where:** `production/db.ts`.
+**Where:** `packages/core/src/protocol/schema.ts` (`splitStatements`).
 **Why:** expedience, not a Quereus gap.
 **Trap:** a semicolon inside a *trailing* comment silently truncates a `CREATE TABLE`. This has bitten
 once. Either make the splitter comment-aware or keep `;` out of inline comments.
@@ -246,7 +246,7 @@ fast. **Characterized (2026-08-17):** it was **not** connection lifecycle, MVs, 
 `rehydrateCatalog` (the store's reopen "adopt catalog" step) reading **base table row data**, i.e. O(total
 rows). Phase split at 36k entries: IndexedDB open ~40ms, `rehydrateCatalog` **~10–14s**, everything else ms.
 Filed as `tmp/quereus-4.13-rehydrate-catalog-perf.md`. **FIXED in `@quereus/store` 4.14.0** — `rehydrateCatalog`
-now ~50–100ms (reopen ~0.6s). Boot-phase timing added in `production/db.ts` (`store opened + registered` /
+now ~50–100ms (reopen ~0.6s). Boot-phase timing added in `production/db.ts` (now `packages/core/src/engine/local.ts`) (`store opened + registered` /
 `Rehydrated persisted catalog` / `Local backend ready` logs) confirms it and guards against a regression.
 
 ---

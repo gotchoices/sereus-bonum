@@ -36,7 +36,7 @@ const emptyModule = fileURLToPath(new URL('./src/lib/empty-module.js', import.me
 // Browser bring-up for the quereus-p2p (Sereus/Optimystic/libp2p) backend, per the Sereus prescribed
 // method — see @serfab/reference-app-web README §"Vite config notes" and src/polyfills.ts.
 export default defineConfig({
-  plugins: [sveltekit(), singleStackCopy(['@serfab/cadre-core', '@libp2p/interface'])],
+  plugins: [sveltekit(), singleStackCopy(['@serfab/cadre-core', '@libp2p/interface', '@quereus/quereus'])],
   resolve: {
     // Force the BROWSER export condition so multiformats' hashes use crypto.subtle (not node:crypto).
     // See tmp/optimystic-review.md.

@@ -27,7 +27,7 @@ CREATE TABLE IF NOT EXISTS entity (
   description TEXT,
   fiscal_year_end TEXT,
   base_unit TEXT NOT NULL REFERENCES unit(code),
-  -- Read-side denormalizations maintained on write; see production/schema.qsql for why.
+  -- Read-side denormalizations maintained on write; see packages/core/schema/schema.qsql for why.
   reckoning_units TEXT,
   entry_periods TEXT,
   default_costing_method TEXT CHECK (default_costing_method IN ('FIFO', 'LIFO', 'AVERAGE')),

@@ -1,19 +1,13 @@
-// Fresh-DB seed for the Quereus backend.
-// Seeds base units, the shared account-group catalog, and the two demo entities
-// (Home Finance, Small Business) with their accounts — matching the mock backend.
-// Demo transactions are seeded only when DEBUG_DATA is enabled (as in mock mode).
-// Reuses the same data arrays as the mock backend to avoid drift.
+// Seeding new books: the base catalog (units + account groups) always; demo entities and transactions only
+// when the app asks (SeedOptions). Called only when books are founded, never on a joining device.
 
 import type { Database } from '@quereus/quereus';
-import { run, get, nowIso } from './db';
-import { DEBUG_DATA } from '$lib/config';
-import {
-  UNITS, ACCOUNT_GROUPS,
-  HOME_ENTITY, HOME_ACCOUNTS, BIZ_ENTITY, BIZ_ACCOUNTS,
-  DEBUG_TRANSACTIONS,
-} from '../mock/seed';
+import { run, get, nowIso } from './sql.js';
+import { UNITS, ACCOUNT_GROUPS } from '../protocol/index.js';
+import { HOME_ENTITY, HOME_ACCOUNTS, BIZ_ENTITY, BIZ_ACCOUNTS, DEBUG_TRANSACTIONS } from './demo.js';
+import type { SeedOptions } from './host.js';
 
-export async function seedQuereus(db: Database): Promise<void> {
+export async function seedBooks(db: Database, options: SeedOptions = {}): Promise<void> {
   const ts = nowIso();
 
   // Idempotent: only seed a genuinely empty catalog. On the IndexedDB store, DROP TABLE keeps the
@@ -32,6 +26,8 @@ export async function seedQuereus(db: Database): Promise<void> {
       [g.id, g.name, g.accountType, g.parentId, g.displayOrder]);
   }
 
+  if (!options.demoEntities) return;
+
   for (const ent of [HOME_ENTITY, BIZ_ENTITY]) {
     await run(db, 'INSERT INTO entity (id, name, description, base_unit, fiscal_year_end, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)',
       [ent.id, ent.name, ent.description, ent.baseUnit, ent.fiscalYearEnd, ts, ts]);
@@ -44,15 +40,24 @@ export async function seedQuereus(db: Database): Promise<void> {
     }
   }
 
-  if (DEBUG_DATA) {
+  if (options.demoTransactions) {
+    const periods = new Map<string, Set<string>>();
     for (const txn of DEBUG_TRANSACTIONS) {
+      const period = txn.date.slice(0, 7);
       await run(db, 'INSERT INTO txn (id, entity_id, date, memo, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)',
         [txn.id, txn.entityId, txn.date, txn.memo, ts, ts]);
       for (let i = 0; i < txn.entries.length; i++) {
         const e = txn.entries[i];
-        await run(db, 'INSERT INTO entry (id, txn_id, account_id, amount) VALUES (?, ?, ?, ?)',
-          [`${txn.id}-${i}`, txn.id, e.accountId, e.amount]);
+        // entity_id / date / period are the entry's NOT NULL denormalizations of its txn (schema.qsql).
+        await run(db, 'INSERT INTO entry (id, txn_id, entity_id, date, period, account_id, amount) VALUES (?, ?, ?, ?, ?, ?, ?)',
+          [`${txn.id}-${i}`, txn.id, txn.entityId, txn.date, period, e.accountId, e.amount]);
       }
+      if (!periods.has(txn.entityId)) periods.set(txn.entityId, new Set());
+      periods.get(txn.entityId)!.add(period);
+    }
+    // The entity's recorded period set, as the data service maintains it on every write (W5).
+    for (const [entityId, set] of periods) {
+      await run(db, 'UPDATE entity SET entry_periods = ? WHERE id = ?', [[...set].sort().join(','), entityId]);
     }
   }
 }

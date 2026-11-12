@@ -16,7 +16,7 @@ export interface BonumProbe {
   resetDataService: typeof resetDataService;
   /** Restore a native books file into a fresh entity; returns the new entity id. Doubles as the write benchmark. */
   importNativeBooks: (file: BonumBooksFile) => Promise<string>;
-  /** Raw SQL — quereus backends only (the store is where JOIN cost lives). Lazily imports the quereus db module. */
+  /** Raw SQL — quereus backends only (the store is where JOIN cost lives), on the data service's own database. */
   rawQuery: (sql: string, params?: unknown[]) => Promise<Record<string, unknown>[]>;
   /** Raw statement (exec, no rows) — quereus backends only. For PRAGMA / DELETE in the regression suite. */
   run: (sql: string, params?: unknown[]) => Promise<void>;
@@ -24,6 +24,13 @@ export interface BonumProbe {
   resetQueryStats: () => Promise<void>;
   /** Read the query-economy counters since the last reset (quereus backends only). */
   getQueryStats: () => Promise<{ queries: number; rows: number }>;
+}
+
+/** The data service's open Quereus database (quereus backends only). */
+async function quereusDb(what: string) {
+  if (!USE_QUEREUS) throw new Error(`${what}: quereus backends only`);
+  const ds = (await getDataService()) as unknown as { getDatabase(): import('@quereus/quereus').Database };
+  return ds.getDatabase();
 }
 
 export function installProbe(): void {
@@ -35,24 +42,20 @@ export function installProbe(): void {
     resetDataService,
     importNativeBooks,
     rawQuery: async (sql, params = []) => {
-      if (!USE_QUEREUS) throw new Error('rawQuery: quereus backends only');
-      const db = await import('$lib/data/production/db');
-      const conn = await db.getQuereusDb();
-      return db.all(conn, sql, params as never);
+      const { all } = await import('@bonum/core/engine');
+      return all(await quereusDb('rawQuery'), sql, params as never);
     },
     run: async (sql, params = []) => {
-      if (!USE_QUEREUS) throw new Error('run: quereus backends only');
-      const db = await import('$lib/data/production/db');
-      const conn = await db.getQuereusDb();
-      await db.run(conn, sql, params as never);
+      const { run } = await import('@bonum/core/engine');
+      await run(await quereusDb('run'), sql, params as never);
     },
     resetQueryStats: async () => {
       if (!USE_QUEREUS) throw new Error('resetQueryStats: quereus backends only');
-      (await import('$lib/data/production/db')).resetQueryStats();
+      (await import('@bonum/core/engine')).resetQueryStats();
     },
     getQueryStats: async () => {
       if (!USE_QUEREUS) throw new Error('getQueryStats: quereus backends only');
-      return (await import('$lib/data/production/db')).getQueryStats();
+      return (await import('@bonum/core/engine')).getQueryStats();
     },
   };
   (window as unknown as { __bonum: BonumProbe }).__bonum = probe;

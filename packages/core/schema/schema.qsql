@@ -1,5 +1,5 @@
--- Bonum Quereus schema (web build copy).
--- MIRRORS design/specs/domain/schema.qsql — keep in sync. Imported raw by production/db.ts.
+-- Bonum Quereus schema (the executable copy every app applies; packages/core/schema).
+-- MIRRORS design/specs/domain/schema.qsql — keep in sync. Compiled to a string by scripts/gen-schema.mjs.
 
 create table unit (
   code text primary key,
