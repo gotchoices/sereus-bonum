@@ -1154,34 +1154,34 @@ __metadata:
   languageName: node
   linkType: hard
 
-"@quereus/isolation@npm:^5.0.0":
-  version: 5.0.0
-  resolution: "@quereus/isolation@npm:5.0.0"
+"@quereus/isolation@npm:^5.4.0":
+  version: 5.4.0
+  resolution: "@quereus/isolation@npm:5.4.0"
   dependencies:
-    "@quereus/quereus": "npm:^5.0.0"
+    "@quereus/quereus": "npm:^5.4.0"
   peerDependencies:
-    "@quereus/quereus": ^5.0.0
-  checksum: 10c0/a0e47e61c5c720c8b6f8ebeed730981982d75a8d6aabf4bce86bf60c34cb92496bb10f249b3f771858405fc670bdf79745b1158b87ee3ffb93d57c00975dd843
+    "@quereus/quereus": ^5.4.0
+  checksum: 10c0/433e8932c99e3123aac9f1a173bd5d40c68de407526b5ed6b7b26e28830faf7e2c60a470f0a7f81673f7e4aad4ca7808d3157bf76decde82cdcff5e17bf239c6
   languageName: node
   linkType: hard
 
-"@quereus/plugin-indexeddb@npm:^5.0.0":
-  version: 5.0.0
-  resolution: "@quereus/plugin-indexeddb@npm:5.0.0"
+"@quereus/plugin-indexeddb@npm:^5.4.0":
+  version: 5.4.0
+  resolution: "@quereus/plugin-indexeddb@npm:5.4.0"
   dependencies:
-    "@quereus/quereus": "npm:^5.0.0"
-    "@quereus/store": "npm:^5.0.0"
+    "@quereus/quereus": "npm:^5.4.0"
+    "@quereus/store": "npm:^5.4.0"
   peerDependencies:
-    "@quereus/isolation": ^5.0.0
-    "@quereus/quereus": ^5.0.0
-    "@quereus/store": ^5.0.0
-  checksum: 10c0/25880cf81e4bc68210dcacbb5dc0f6eebf7fa19a4e721397c5c8d26eec07473d02e64cd0da10b6c526afcd93ea5beb861d76683f10e19a650491749af8cc28ba
+    "@quereus/isolation": ^5.4.0
+    "@quereus/quereus": ^5.4.0
+    "@quereus/store": ^5.4.0
+  checksum: 10c0/51fc9e3d56f92ce8e4582bff8692228f43ce0025468ecff58efc719cda6372b689e27c937b3b0d10b4e9325b256f2b35165b6186a97c6c1fe91a9ab9bc0100a0
   languageName: node
   linkType: hard
 
-"@quereus/quereus@npm:^5.0.0":
-  version: 5.0.0
-  resolution: "@quereus/quereus@npm:5.0.0"
+"@quereus/quereus@npm:^5.4.0":
+  version: 5.4.0
+  resolution: "@quereus/quereus@npm:5.4.0"
   dependencies:
     debug: "npm:^4.4.3"
     fast-json-patch: "npm:^3.1.1"
@@ -1189,20 +1189,20 @@ __metadata:
     moat-maker: "npm:^2.2.0"
     temporal-polyfill: "npm:^0.3.0"
     uint8arrays: "npm:^6.1.1"
-  checksum: 10c0/203dee91f6de9349b741a01c413bcb3af0750a2ffdc34a48ab582138a4d4cbb375947bcd38f4ea48bc9e09936a3a0647ca5c94df860f2b146e53a4c29a2fe832
+  checksum: 10c0/2bf5ae263a30593aa7ececbe542b5624006adf8cff5aa44176e789ac608f21aa9440c0591cf7dee8772ed6a7937ec36f1ae2bb1844a54cc82220acab6dff9376
   languageName: node
   linkType: hard
 
-"@quereus/store@npm:^5.0.0":
-  version: 5.0.0
-  resolution: "@quereus/store@npm:5.0.0"
+"@quereus/store@npm:^5.4.0":
+  version: 5.4.0
+  resolution: "@quereus/store@npm:5.4.0"
   dependencies:
-    "@quereus/isolation": "npm:^5.0.0"
-    "@quereus/quereus": "npm:^5.0.0"
+    "@quereus/isolation": "npm:^5.4.0"
+    "@quereus/quereus": "npm:^5.4.0"
   peerDependencies:
-    "@quereus/isolation": ^5.0.0
-    "@quereus/quereus": ^5.0.0
-  checksum: 10c0/bc4fdb7a71706e4d195e878dfcd213242cbc36cbe32f74e59fda98143b1800d69e08c373421fd15136fa0c2c8d0e724810721a952d89a97fbda7326f9aaa6a70
+    "@quereus/isolation": ^5.4.0
+    "@quereus/quereus": ^5.4.0
+  checksum: 10c0/32425c758ac5c58afbe570d307e8714fc5423403f251570af89cfe6050fbbe94e625f36a12fa3fc8bc39a15bef8b0a9d095b838ec165a52f6432ae61aba8b477
   languageName: node
   linkType: hard
 
@@ -4143,10 +4143,10 @@ __metadata:
     "@optimystic/quereus-plugin-crypto": "npm:^1.26.0"
     "@optimystic/quereus-plugin-optimystic": "npm:^1.26.0"
     "@playwright/test": "npm:1.61.1"
-    "@quereus/isolation": "npm:5.0.0"
-    "@quereus/plugin-indexeddb": "npm:5.0.0"
-    "@quereus/quereus": "npm:5.0.0"
-    "@quereus/store": "npm:5.0.0"
+    "@quereus/isolation": "npm:5.4.0"
+    "@quereus/plugin-indexeddb": "npm:5.4.0"
+    "@quereus/quereus": "npm:5.4.0"
+    "@quereus/store": "npm:5.4.0"
     "@serfab/cadre-core": "npm:^1.22.0"
     "@sveltejs/adapter-auto": "npm:^3.0.0"
     "@sveltejs/kit": "npm:^2.0.0"

@@ -44,11 +44,10 @@ export interface Entity {
   /**
    * Read-side denormalizations, maintained on write and never queried for.
    *
-   * The store charges per-row cursor cost for any predicate other than `col = ?` on a selective
-   * index, so a table-wide question like "what is the latest entry date?" costs seconds even though
-   * it returns one value. These ride along on the entity row instead.
+   * Both are table-wide DISTINCT sets, which the store can't answer from an index (quereus#37), so they
+   * ride along on the entity row. (The latest entry date used to live here too; since Quereus 5.1 it is
+   * a one-row index-boundary read, so it is queried live.)
    */
-  maxEntryDate?: string;       // latest entry date; RAISED only (an over-estimate is harmless)
   reckoningUnits?: string[];   // every txn.value_unit ever used in these books
   entryPeriods?: string[];     // 'YYYY-MM' buckets holding entries; over-listing is harmless
   createdAt: string;
@@ -176,7 +175,7 @@ export interface Partner {
 // Input types (for create/update operations)
 // =============================================================================
 
-export type EntityInput = Omit<Entity, 'id' | 'createdAt' | 'updatedAt' | 'maxEntryDate' | 'reckoningUnits' | 'entryPeriods'>;
+export type EntityInput = Omit<Entity, 'id' | 'createdAt' | 'updatedAt' | 'reckoningUnits' | 'entryPeriods'>;
 export type AccountGroupInput = Omit<AccountGroup, 'id'>;
 export type AccountInput = Omit<Account, 'id' | 'createdAt' | 'updatedAt'>;
 export type TransactionInput = Omit<Transaction, 'id' | 'createdAt' | 'updatedAt'>;

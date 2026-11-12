@@ -11,7 +11,7 @@ const STORAGE_KEY = 'bonum-db';
 // Bump whenever schema.sql changes. A restored DB stamped with a different version is
 // discarded and rebuilt from the authoritative schema (no in-place migration) — export
 // first (native books dump) if you need to keep the data.
-const SCHEMA_VERSION = 2;
+const SCHEMA_VERSION = 3;
 let db: Database | null = null;
 let initPromise: Promise<Database> | null = null;
 

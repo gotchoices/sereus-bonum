@@ -50,6 +50,56 @@ test.describe('quereus-local regression', () => {
     expect(Math.abs(r.running - r.rawSum), 'ledger running balance == raw SUM').toBeLessThan(1);
   });
 
+  // Future-dated entries (real books carry some — Kyle's investment books have entries dated 2028). The
+  // current-balance MV sums every entry regardless of date, so a past/as-of-today balance sheet must walk its
+  // backward tail out to the LATEST entry date (the horizon) and subtract them. The horizon is read live as
+  // max(txn.date) (W5 revert); this pins that a future entry is excluded before its date, included after,
+  // and that deleting it brings every figure back (the old raised-only column would keep a stale horizon).
+  test('future-dated entries: excluded before their date, included after, gone after delete', async ({ page }) => {
+    await waitForProbe(page);
+    const eid = await seedBooks(page, 'books-100.json');
+
+    const r = await page.evaluate(async (entityId) => {
+      type AB = { accountId: string; balance: number };
+      const api = (window as unknown as Win).__bonum;
+      const ds = await api.getDataService() as unknown as {
+        getBalanceSheet: (e: string, end?: string) => Promise<{ accountBalances: AB[] }>;
+        createTransaction: (t: Record<string, unknown>, e: Array<Record<string, unknown>>) => Promise<{ id: string }>;
+        deleteTransaction: (id: string) => Promise<void>;
+      };
+      const byAcct = (bs: { accountBalances: AB[] }) => new Map(bs.accountBalances.map((a) => [a.accountId, a.balance]));
+      const today = new Date().toISOString().slice(0, 10);
+      const [a, b] = (await api.rawQuery(
+        `select account_id from entry where entity_id = ? group by account_id order by count(*) desc limit 2`, [entityId],
+      )).map((x) => x.account_id as string);
+
+      const baseToday = byAcct(await ds.getBalanceSheet(entityId, today));
+      const baseFuture = byAcct(await ds.getBalanceSheet(entityId, '2035-12-31'));
+      const txn = await ds.createTransaction(
+        { entityId, date: '2035-06-15', memo: 'future-dated regression probe' },
+        [{ accountId: a, amount: 12345 }, { accountId: b, amount: -12345 }],
+      );
+      const afterToday = byAcct(await ds.getBalanceSheet(entityId, today));
+      const afterFuture = byAcct(await ds.getBalanceSheet(entityId, '2035-12-31'));
+      await ds.deleteTransaction(txn.id);
+      const deletedToday = byAcct(await ds.getBalanceSheet(entityId, today));
+      const deletedFuture = byAcct(await ds.getBalanceSheet(entityId, '2035-12-31'));
+
+      const d = (m: Map<string, number>, base: Map<string, number>, k: string) => Math.abs((m.get(k) ?? 0) - (base.get(k) ?? 0));
+      return {
+        todayDelta: d(afterToday, baseToday, a) + d(afterToday, baseToday, b),       // must be 0: not yet dated
+        futureDeltaA: d(afterFuture, baseFuture, a), futureDeltaB: d(afterFuture, baseFuture, b), // each 12345
+        deletedDelta: d(deletedToday, baseToday, a) + d(deletedToday, baseToday, b)
+          + d(deletedFuture, baseFuture, a) + d(deletedFuture, baseFuture, b),       // must be 0 again
+      };
+    }, eid);
+
+    expect(r.todayDelta, 'a 2035 entry must not appear in an as-of-today balance sheet').toBe(0);
+    expect(r.futureDeltaA, 'the 2035 entry appears once its date is reached').toBe(12345);
+    expect(r.futureDeltaB, 'the 2035 entry appears once its date is reached').toBe(12345);
+    expect(r.deletedDelta, 'deleting the future entry restores every figure').toBe(0);
+  });
+
   // Income statement = P(end) − P(start−1) for INCOME/EXPENSE accounts (A/L/E stay cumulative). The two
   // ranges hit both prefix-reader regimes in getBalanceSheet: >12 months before the books' horizon reads
   // the monthly MV forward; within the last year reads current-balance-minus-tail backward. Each account's

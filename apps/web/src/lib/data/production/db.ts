@@ -132,7 +132,7 @@ function splitStatements(sql: string): string[] {
 
 // Bump when schema.qsql changes. A persisted store stamped with a different version is dropped and
 // rebuilt from the authoritative DDL (no in-place migration). Kept as its own infra table.
-const SCHEMA_VERSION = 8;
+const SCHEMA_VERSION = 9;
 
 async function readSchemaVersion(database: Database): Promise<number> {
   try {
@@ -275,10 +275,9 @@ export async function dropBalanceMV(database: Database): Promise<void> {
 // Per-(entity, account, month) balances. Single-source over `entry` (needs the denormalized entity_id /
 // period columns) so it qualifies for incremental delta-aggregate maintenance (O(1)/write). getBalanceSheet
 // sums whole months from here for historical dates (`period < D`) + one partial-month base read.
-// NOTE: intentionally NOT indexed. The read is a FULL SCAN (filter in JS) because on the store an index seek
-// returns rows via per-row cursors — ~10× slower than a getAll-batched full scan for the many rows this read
-// touches. When Quereus batches index-seek reads + supports range seeks, switch this to a `period < ?` range
-// query and add the index back. See tmp/quereus-4.11-range-and-indexed-reads.md.
+// No secondary index: the read is `entity_id = ? AND period < ?`, served by the primary key's entity_id
+// prefix (the group-by key). An (entity_id, period) index measured no faster (5.4) and would cost a write
+// per entry. See docs/quereus-workarounds.md W4.
 export const MONTHLY_MV = 'account_balance_monthly';
 
 export async function ensureMonthlyMV(database: Database): Promise<void> {

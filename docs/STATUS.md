@@ -99,9 +99,8 @@ See `docs/quereus-perf.md` (design) + filed upstream reports in `tmp/`.
 - ⚠️ **TECH DEBT — remaining full-scan "cheat" read (one of two now retired).** On the store an index seek used
   to read rows via per-row cursors while a full scan is one batched `getAll`, so the "wrong" full scan beat the
   "right" seek for large result sets. **`getLedgerEntries` is FIXED** (see above). Still outstanding:
-  - **`getBalanceSheet` forward path** full-scans `account_balance_monthly` instead of `WHERE entity_id=? AND
-    period < ?` — a *range* read (W3/W4), which the batched-*point*-seek fix above doesn't cover. Its tripwires
-    (`tripwires.spec.ts` W3/W4) still show the workaround winning, so it stays until range seeks land.
+  - ✅ **`getBalanceSheet` forward path** — retired on 5.4 (2026-11-11): the natural `WHERE entity_id=? AND
+    period < ?` is now a primary-key prefix seek that ties the full scan (W4, revert guard in `tripwires.spec.ts`).
   Marked in-code with the rationale + a pointer to `tmp/quereus-4.11-range-and-indexed-reads.md`.
 - ✅ **Quereus 4.11.0 (from 4.10, 2026-08-09) — shipped our P0 + P1 in response to the feedback report;
   adopted.** Confirmed in code: **P0 `getAll`** (plugin-indexeddb batches reads via `getAllKeys`/`getAll`,
@@ -421,7 +420,8 @@ See `docs/quereus-perf.md` (design) + filed upstream reports in `tmp/`.
   denormalize the answer onto a row you already read. All four were re-done at **zero added queries**:
   - `nativeBalance`/`nativeUnit` now ride on `AccountBalance` (the amount sum was already in hand) —
     the ×45 loop is deleted.
-  - `entity.max_entry_date` / `reckoning_units` / `entry_periods` are **denormalized onto the entity row**,
+  - `entity.max_entry_date` / `reckoning_units` / `entry_periods` are **denormalized onto the entity row**
+    (`max_entry_date` since retired — read live on 5.4, schema v9),
     maintained monotonically on write, and read by the `getEntity()` call the report already makes (1ms).
     Raised only: over-stating costs a few empty probes, under-stating would be a wrong balance.
   - Cost basis is a **second measure in both MVs** (`SUM(COALESCE(value, amount))`) — verified to build
@@ -496,28 +496,17 @@ See `docs/quereus-perf.md` (design) + filed upstream reports in `tmp/`.
   `db.close()` now waits for running statements.
 
 ### G. Housekeeping
+- ✅ **`getTransactions(limit)` uses the bounded index walk (quereus 5.4, schema v9, 2026-11-11).** `DISTINCT` is
+  emitted only with the `accountId` join, and `idx_txn_entity_date` is now `(entity_id, date, created_at)`, so
+  "latest N" is ~9 ms instead of ~250 ms on books-wide.
 - ⬜ On building period-close, sync app code to the domain contract: `closed_date`→`closed_through` in
   `types.ts` + both schemas + service mappers (+ `SCHEMA_VERSION` bump). Contract is updated; code lags
   intentionally to avoid a data-wipe rebuild for a rename alone.
-- ⬜ **Tighten the always-populated denorm columns to `NOT NULL`** (bundle with the next `SCHEMA_VERSION`
-  bump — it's a data-wipe reimport, not worth one on its own). Surveyed `schema.qsql`: exactly three columns
-  are declared `text null` but are **never** actually null — **`entry.entity_id`, `entry.date`, `entry.period`**
-  — each denormalized from a non-null `txn` source on every insert (`noteTransaction(date: string)` is required;
-  both entry-insert paths in `service.ts:506,538` always set all three). `NOT NULL` is the correct declaration
-  and adds an integrity guard (a dateless / entity-less entry is a bug, not a state — same spirit as the W7 FK
-  re-enable). It also opts our `date` column into Quereus's `MIN`/`MAX` **index-boundary** fast path: the
-  "covered case" is a `NOT NULL` column ([quereus#31](https://github.com/gotchoices/quereus/issues/31), lands
-  next release); a nullable column's boundary read otherwise waits on the store's `IS NOT NULL` seek-vocabulary
-  follow-up. **Not urgent / does NOT retire a workaround:** W5's `max_entry_date` is kept as a *deliberate cost
-  choice*, not an upstream blocker (correction 2026-09-03, maintainer-measured): `max(date)` becomes an
-  index-boundary read once `date` is `NOT NULL` **and** a *descending* `(entity_id, date)` index exists — no
-  backward-walk needed, since a desc index emits max-first — but that second index costs more per write than the
-  raised-only scalar, and we still need the *ascending* `(entity_id, date)` index for our ordered readers
-  (`getTransactions` / ledger / balance-sheet `date <= ?`). So the denorm stays regardless of nullability; this
-  `NOT NULL` change is for correctness, not speed. Leave the legitimately-optional nullables alone:
-  `entry.value` ("same as amount"),
-  `entity.max_entry_date` / `reckoning_units` / `entry_periods` (raised-only), `account.closed_date`,
-  `txn.value_unit` (single-unit), and the free-text `description`/`notes`/`memo`/etc.
+- ✅ **Always-populated denorm columns are `NOT NULL` (schema v9, 2026-11-11):** `entry.entity_id`, `entry.date`,
+  `entry.period`. This is an integrity guard: a dateless or entity-less entry is a bug, not a state. The same bump dropped
+  `entity.max_entry_date` (horizon now read live, W5) and extended `idx_txn_entity_date`. **Existing books must be
+  re-imported** (`SCHEMA_VERSION` 8→9; mock 2→3). Legitimately optional nullables are left alone: `entry.value`,
+  `entity.reckoning_units` / `entry_periods`, `account.closed_date`, `txn.value_unit`, and free-text fields.
 - ✅ **Consolidation staleness + refresh policy — DONE (this pass).** All **9 screens are now fresh**
   (`status.json` staleCount 0; `outputs.json` deps/hashes rewritten from each consolidation's front-matter,
   dropping the old over-broad + phantom-`PascalCase.md` dep lists). Each screen was reviewed per-screen

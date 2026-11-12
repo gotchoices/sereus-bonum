@@ -28,12 +28,9 @@ create table entity (
   fiscal_year_end text null,
   base_unit text,
   default_costing_method text null,
-  -- Read-side denormalizations, maintained on write. The store cannot seek a range or an aggregate
-  -- without paying per-row cursor cost over the whole table (see tmp/quereus-4.11-range-and-indexed-reads.md),
-  -- so anything a report needs about "the books as a whole" is kept here and read with the entity row.
-  -- max_entry_date: latest entry date, so a past balance knows how far its tail runs. Raised only,
-  -- never lowered -- over-estimating costs a few empty-month probes, under-estimating is a wrong balance.
-  max_entry_date text null,
+  -- Read-side denormalizations, maintained on write: table-wide DISTINCT sets the store can't answer
+  -- from an index (quereus#37), kept here and read with the entity row. (The latest entry date used to
+  -- live here as max_entry_date; since Quereus 5.1 max(txn.date) is a one-row index-boundary read.)
   -- reckoning_units: comma-separated set of txn.value_unit ever used, so a report knows whether a
   -- cost-basis figure is already denominated in the display unit (and therefore exact).
   reckoning_units text null,
@@ -132,9 +129,11 @@ create table entry (
   account_id text,
   amount integer,        -- quantity in the ACCOUNT's unit, smallest increment: + debit / - credit
   value integer null,    -- same entry restated in txn.value_unit -- null means "same as amount"
-  entity_id text null,   -- denormalized from txn: enables single-source period MVs + entity-scoped reads
-  date text null,        -- denormalized from txn: partial-month base reads (day precision)
-  period text null,      -- denormalized 'YYYY-MM' bucket: bare GROUP BY key for the monthly MV (incremental)
+  -- entity_id / date / period are copied from the txn on every insert and never legitimately null:
+  -- NOT NULL is the true declaration and an integrity guard (a leg with no txn date is a bug, not a state).
+  entity_id text not null, -- denormalized from txn: enables single-source period MVs + entity-scoped reads
+  date text not null,      -- denormalized from txn: partial-month base reads (day precision)
+  period text not null,    -- denormalized 'YYYY-MM' bucket: bare GROUP BY key for the monthly MV (incremental)
   note text null,
   tag_id text null,
   reconciliation_id text null,
@@ -172,9 +171,11 @@ create index idx_entry_period on entry(period);
 
 -- txn is always queried entity-first: getBalanceSheet (entity_id = ? and date <= ?), getTransactions
 -- (entity_id = ? [and date range] order by date), getLedger (entity_id = ?). No query filters date alone.
--- One composite (entity_id, date) serves all of them (prefix covers entity-only + the entity FK check,
--- and the date column adds range pruning + ordering) — strictly better than two single-column indexes.
-create index idx_txn_entity_date on txn(entity_id, date);
+-- One composite serves all of them (prefix covers entity-only + the entity FK check, and the date column
+-- adds range pruning + ordering) — strictly better than two single-column indexes. created_at is the
+-- listing tiebreak (`order by date desc, created_at desc`): with it in the key that order is the index's
+-- exact reverse, so "latest N" is a bounded backward walk (Quereus ≥5.4) instead of a scan + sort.
+create index idx_txn_entity_date on txn(entity_id, date, created_at);
 
 -- Index EVERY FK child column. Standard SQL hygiene: without a child-side index, a DELETE/UPDATE on the
 -- parent must scan the child table once per affected parent row to enforce the FK (O(parent×child) — a

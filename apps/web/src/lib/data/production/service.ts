@@ -39,12 +39,11 @@ const NOT_IMPLEMENTED = 'Quereus backend: method not yet implemented (Track C2)'
 // net efficiency win, so the workaround stays the default; 'sql-join' is kept switchable (and is now the best
 // natural form) to re-adopt if the store batches INL seeks. See docs/quereus-workarounds.md W1.
 const LEDGER_STRATEGY: 'sql-join' | 'targeted-workaround' = 'targeted-workaround';
-// Balance-sheet forward regime reads the monthly MV for whole months before D. Tested on 4.16: a natural
-// `WHERE entity_id = ? AND period < ?` full-scans the MV in production (which carries no (entity_id,period)
-// index) at ~138ms — equivalent to, NOT faster than, the explicit full-scan workaround, and less robust
-// (adding that index would tempt the planner into a losing range seek). So the workaround stays the default;
-// the natural path is kept switchable to re-test when covered/range reads improve. See workarounds W4.
-const BALANCE_MV_RANGE: 'sql-range' | 'full-scan-workaround' = 'full-scan-workaround';
+// Balance-sheet forward regime reads the monthly MV for whole months before D. Since 5.4 the natural
+// `WHERE entity_id = ? AND period < ?` plans as a primary-key prefix seek on entity_id: O(the entity's MV
+// rows), not O(every entity's), and it ties the old full-scan workaround on a single-entity book (~100ms on
+// books-wide). W4 reverted; the full scan stays switchable until it has been lived with. See workarounds W4.
+const BALANCE_MV_RANGE: 'sql-range' | 'full-scan-workaround' = 'sql-range';
 
 // --- Row mappers (snake_case columns → camelCase domain types) ------------
 type Row = Record<string, any>;
@@ -57,7 +56,6 @@ function toEntity(r: Row): Entity {
     fiscalYearEnd: r.fiscal_year_end ?? undefined,
     baseUnit: r.base_unit,
     defaultCostingMethod: r.default_costing_method ?? undefined,
-    maxEntryDate: r.max_entry_date ?? undefined,
     reckoningUnits: r.reckoning_units ? String(r.reckoning_units).split(',').filter(Boolean) : undefined,
     entryPeriods: r.entry_periods ? String(r.entry_periods).split(',').filter(Boolean) : undefined,
     createdAt: r.created_at,
@@ -452,7 +450,11 @@ class QuereusDataService implements DataService {
   async getTransactions(entityId: string, options?: {
     accountId?: string; startDate?: string; endDate?: string; limit?: number;
   }): Promise<Transaction[]> {
-    let sql = 'SELECT DISTINCT t.id, t.entity_id, t.date, t.memo, t.reference, t.value_unit, t.created_at, t.updated_at FROM txn t';
+    // DISTINCT only when the entry join can repeat a txn (one row per matching leg). Without the join
+    // the select list holds the primary key, so DISTINCT is a no-op — but it still sits between the scan
+    // and the LIMIT, which withholds Quereus's bounded index walk (≥5.4: "latest N" 9 ms vs ~250 ms).
+    const cols = 't.id, t.entity_id, t.date, t.memo, t.reference, t.value_unit, t.created_at, t.updated_at';
+    let sql = options?.accountId ? `SELECT DISTINCT ${cols} FROM txn t` : `SELECT ${cols} FROM txn t`;
     const params: SqlValue[] = [entityId];
     const conds = ['t.entity_id = ?'];
     if (options?.accountId) { sql += ' JOIN entry e ON e.txn_id = t.id'; conds.push('e.account_id = ?'); params.push(options.accountId); }
@@ -470,16 +472,15 @@ class QuereusDataService implements DataService {
   }
 
   /**
-   * Keep the entity's read-side denormalizations current. Both are RAISED only:
-   * an over-stated max date costs a few empty-month probes, an under-stated one is a wrong balance.
-   * PK-scoped, so this is a 1-row write — not the table-wide seek that a `max()` query would be.
+   * Keep the entity's read-side denormalizations current. Both are RAISED only: an over-listed
+   * period costs an empty probe, an under-listed unit or period is a wrong balance. PK-scoped, so
+   * this is a 1-row write — not the table-wide DISTINCT scan reading them live would cost (quereus#37).
    */
   private async noteTransaction(entityId: string, date: string, valueUnit?: string): Promise<void> {
     const e = await this.getEntity(entityId);
     if (!e) return;
     const sets: string[] = [];
     const vals: SqlValue[] = [];
-    if (!e.maxEntryDate || date > e.maxEntryDate) { sets.push('max_entry_date = ?'); vals.push(date); }
     const period = date.slice(0, 7);
     if (!(e.entryPeriods ?? []).includes(period)) {
       sets.push('entry_periods = ?');
@@ -625,17 +626,16 @@ class QuereusDataService implements DataService {
     //   D within N months → BACKWARD: current MV − Σ(entries dated after D). The tail is a few whole months,
     //                       each read by a selective `period = ?` IndexSeek. O(months-after-D).
     //   D older          → FORWARD:  Σ(monthly-MV months < D) + the partial current month. O(accounts×months).
-    // The monthly MV is read by FULL SCAN (filter in JS), never the `entity_id` IndexSeek: on the store an
-    // index seek returns rows via per-row cursors (~10× a getAll-batched full scan). Fixing that upstream —
-    // plus range seeks so `period < ?` can seek — removes the need for this dispatch entirely; see
-    // tmp/quereus-4.11-range-and-indexed-reads.md and docs/materialized-balances-design.md.
+    // The monthly MV is read by its primary-key prefix (entity_id) with `period < ?` filtered on the way
+    // (BALANCE_MV_RANGE). Cheap range reads upstream (quereus#36) would let one regime serve every D; see
+    // docs/materialized-balances-design.md.
     // The backward tail must run to the LAST month that actually holds an entry, not to today's:
     // books legitimately contain future-dated entries (Kyle's investment books carry three dated 2028),
     // and the current-balance MV sums every entry regardless of date. Stopping at today would leave
     // those future entries un-subtracted, so they'd show up in a balance sheet for a past date.
-    // One entity read serves three purposes: the display unit, the tail horizon, and the reckoning
-    // units behind cost figures. All three are denormalized onto the row precisely so no report has to
-    // ask the store a table-wide question.
+    // One entity read serves the display unit, the reckoning units behind cost figures, and the recorded
+    // period set for the backward tail — the last two denormalized onto the row because reading them live
+    // is a table-wide DISTINCT (quereus#37). The tail horizon is read live below.
     const entity = await this.getEntity(entityId);
 
     // Two measures per account, from the SAME MV rows: `a` = Σ amount (quantity in the account's own
@@ -676,9 +676,15 @@ class QuereusDataService implements DataService {
     // The tail must run to the LAST entry date in the books, not to today: books legitimately carry
     // future-dated entries (Kyle's investment books have three dated 2028), and the current-balance MV
     // sums every entry regardless of date. Stopping at today would leave those un-subtracted, so they
-    // would show up in a balance sheet for a past date. `maxEntryDate` rides along on the entity row
-    // we already read — asking the store for `max(date)` would cost ~4s of per-row cursors.
-    const horizon = entity?.maxEntryDate && entity.maxEntryDate > today ? entity.maxEntryDate : today;
+    // would show up in a balance sheet for a past date. Read live: since Quereus 5.1 `max(date)` over
+    // `idx_txn_entity_date` is a one-row index-boundary read (~9 ms at 10k txns, was ~235 ms) — formerly
+    // the denormalized `entity.max_entry_date` (W5). Must be `txn.date` (NOT NULL): over the
+    // declared-nullable `entry.date` the boundary read is withheld and `max` scans. An entry's date is
+    // its txn's date, so this is the latest entry date — exact, where the old raised-only column
+    // overstated the horizon after deletes.
+    const maxDate = (await get<{ m: string | null }>(db,
+      'SELECT max(date) m FROM txn WHERE entity_id = ?', [entityId]))?.m ?? undefined;
+    const horizon = maxDate && maxDate > today ? maxDate : today;
 
     /**
      * The month buckets the backward tail has to subtract: every period at or after D's own month.
@@ -1145,16 +1151,14 @@ class QuereusDataService implements DataService {
       // Read-side denormalizations, from the batch we just wrote — no scan needed.
       for (const entityId of new Set(data.transactions.map((t) => t.entityId))) {
         const mine = data.transactions.filter((t) => t.entityId === entityId);
-        const maxDate = mine.reduce((m, t) => (t.date > m ? t.date : m), '');
         const units = [...new Set(mine.map((t) => t.valueUnit).filter(Boolean))] as string[];
         const periods = [...new Set(mine.map((t) => t.date.slice(0, 7)))];
         const cur = await get<Row>(db,
-          'SELECT max_entry_date, reckoning_units, entry_periods FROM entity WHERE id = ?', [entityId]);
+          'SELECT reckoning_units, entry_periods FROM entity WHERE id = ?', [entityId]);
         const prevUnits = cur?.reckoning_units ? String(cur.reckoning_units).split(',').filter(Boolean) : [];
         const prevPeriods = cur?.entry_periods ? String(cur.entry_periods).split(',').filter(Boolean) : [];
-        await run(db, 'UPDATE entity SET max_entry_date = ?, reckoning_units = ?, entry_periods = ? WHERE id = ?',
-          [cur?.max_entry_date && cur.max_entry_date > maxDate ? cur.max_entry_date : maxDate,
-            [...new Set([...prevUnits, ...units])].join(',') || null,
+        await run(db, 'UPDATE entity SET reckoning_units = ?, entry_periods = ? WHERE id = ?',
+          [[...new Set([...prevUnits, ...units])].join(',') || null,
             [...new Set([...prevPeriods, ...periods])].sort().join(',') || null,
             entityId]);
       }

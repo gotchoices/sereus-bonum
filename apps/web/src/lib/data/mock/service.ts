@@ -50,7 +50,7 @@ class SqliteDataService implements DataService {
     const rows = this.getDb().exec(`
       SELECT id, name, description, fiscal_year_end, base_unit, 
              default_costing_method, created_at, updated_at,
-             max_entry_date, reckoning_units, entry_periods
+             reckoning_units, entry_periods
       FROM entity ORDER BY name
     `);
     if (!rows.length) return [];
@@ -61,7 +61,7 @@ class SqliteDataService implements DataService {
     const rows = this.getDb().exec(`
       SELECT id, name, description, fiscal_year_end, base_unit,
              default_costing_method, created_at, updated_at,
-             max_entry_date, reckoning_units, entry_periods
+             reckoning_units, entry_periods
       FROM entity WHERE id = ?
     `, [id]);
     if (!rows.length || !rows[0].values.length) return null;
@@ -121,9 +121,8 @@ class SqliteDataService implements DataService {
       fiscalYearEnd: row[3] as string | undefined,
       baseUnit: row[4] as string,
       defaultCostingMethod: row[5] as Entity['defaultCostingMethod'],
-      maxEntryDate: (row[8] as string | null) ?? undefined,
-      reckoningUnits: row[9] ? String(row[9]).split(',').filter(Boolean) : undefined,
-      entryPeriods: row[10] ? String(row[10]).split(',').filter(Boolean) : undefined,
+      reckoningUnits: row[8] ? String(row[8]).split(',').filter(Boolean) : undefined,
+      entryPeriods: row[9] ? String(row[9]).split(',').filter(Boolean) : undefined,
       createdAt: row[6] as string,
       updatedAt: row[7] as string,
     };

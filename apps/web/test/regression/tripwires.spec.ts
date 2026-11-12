@@ -21,7 +21,7 @@ type Win = { __bonum: Probe };
 test.describe('quereus-local workaround tripwires', () => {
   test.skip(!fixtureExists(FIXTURE), `${FIXTURE} missing — run: node apps/web/scripts/gen-books.mjs`);
 
-  test('workarounds still beat their naive paths (W1 join, W4 MV read)', async ({ page }) => {
+  test('workarounds and revert guards (W1 join, W4 MV read, W5 horizon)', async ({ page }) => {
     await waitForProbe(page);
     const eid = await seedBooks(page, FIXTURE);
 
@@ -47,22 +47,19 @@ test.describe('quereus-local workaround tripwires', () => {
         [entityId],
       ));
 
-      // W4 — full-scan the monthly MV + JS filter  vs  a REAL indexed range seek (`period < ?`). The MV ships
-      // without the (entity_id, period) index (we dropped it), so create it here to test the true `INDEX RANGE`
-      // seek — otherwise the "seek" degrades to a PK scan and the comparison is scan-vs-scan. On 4.12.1 the
-      // range seek exists but loses to full-scan (it still resolves the range's rows, scattered); the tripwire
-      // flips when that resolution gets cheap enough (or a covering index lands) that the seek wins.
+      // W4 (REVERTED on 5.4) — revert guard: production's natural `entity_id = ? AND period < ?` (primary-key
+      // prefix seek, no extra index) vs the retired full-scan + JS filter. Single-entity fixture, so both read
+      // the same rows; the guard catches the natural form falling back to something much worse.
       const period = '2026-01'; // > the fixture's span → `period < ?` covers ~all months (the as-of-recent case)
-      await api.run('create index if not exists idx_abm_ep_tripwire on account_balance_monthly(entity_id, period)');
       const w4_scan = await med(async () => {
         const bal = new Map<string, number>();
-        for (const row of await api.rawQuery(`select account_id, period, balance, entity_id from account_balance_monthly`)) {
+        for (const row of await api.rawQuery(`select account_id, period, balance, cost, entity_id from account_balance_monthly`)) {
           if (row.entity_id === entityId && (row.period as string) < period) bal.set(row.account_id as string, 0);
         }
         return bal;
       });
       const w4_seek = await med(() => api.rawQuery(
-        `select account_id, sum(balance) b from account_balance_monthly where entity_id = ? and period < ? group by account_id`,
+        `select account_id, balance, cost from account_balance_monthly where entity_id = ? and period < ?`,
         [entityId, period],
       ));
 
@@ -79,10 +76,12 @@ test.describe('quereus-local workaround tripwires', () => {
         return out;
       });
 
-      // W5 — one aggregate value. naive: SELECT max(date) FROM entry WHERE entity_id=? (an aggregate over a
-      // range → O(table))  vs  workaround: read the denormalized entity.max_entry_date (one row).
-      const w5_naive = await med(() => api.rawQuery(`select max(date) m from entry where entity_id = ?`, [entityId]));
-      const w5_denorm = await med(() => api.rawQuery(`select max_entry_date from entity where id = ?`, [entityId]));
+      // W5 revert guard (max_entry_date retired, Quereus 5.1): getBalanceSheet reads its horizon live as
+      // max(date) over txn (NOT NULL, idx_txn_entity_date) — a one-row index-boundary read, walked backwards.
+      // Same-run contrast: a full read of txn's dates. If max() drifts back toward the scan, the boundary
+      // read regressed (e.g. txn.date became nullable, or the index lost its leading entity_id).
+      const w5_max = await med(() => api.rawQuery(`select max(date) m from txn where entity_id = ?`, [entityId]));
+      const w5_scan = await med(() => api.rawQuery(`select date, entity_id from txn`));
 
       const mvRows = Number((await api.rawQuery(
         `select count(*) c from account_balance_monthly where entity_id = ?`, [entityId]))[0].c);
@@ -106,14 +105,14 @@ test.describe('quereus-local workaround tripwires', () => {
         w1_js: Math.round(w1_js), w1_sql: Math.round(w1_sql),
         w4_scan: Math.round(w4_scan), w4_seek: Math.round(w4_seek),
         w3_scan: Math.round(w3_scan), w3_naive: Math.round(w3_naive),
-        w5_denorm: Math.round(w5_denorm), w5_naive: Math.round(w5_naive),
+        w5_max: Math.round(w5_max), w5_scan: Math.round(w5_scan),
       };
     }, eid);
 
     console.log(`  [W1] full-scan+JS ${r.w1_js}ms  vs  SQL join ${r.w1_sql}ms`);
     console.log(`  [W3] full-scan+JS ${r.w3_scan}ms  vs  WHERE date<=? ${r.w3_naive}ms`);
-    console.log(`  [W4] MV full-scan ${r.w4_scan}ms  vs  index-seek ${r.w4_seek}ms  (MV ${r.mvRows} rows)`);
-    console.log(`  [W5] entity.max_entry_date ${r.w5_denorm}ms  vs  max(date) ${r.w5_naive}ms`);
+    console.log(`  [W4] natural PK-prefix read ${r.w4_seek}ms  vs  retired full-scan ${r.w4_scan}ms  (MV ${r.mvRows} rows, revert guard)`);
+    console.log(`  [W5] live max(txn.date) ${r.w5_max}ms  vs  full read of txn ${r.w5_scan}ms (revert guard)`);
 
     // W1 — robust at any scale: the join-key push-down gap makes the SQL join scale with total entries.
     expect(
@@ -122,20 +121,16 @@ test.describe('quereus-local workaround tripwires', () => {
       `store now; re-test and consider moving joins back into SQL (quereus-workarounds.md W1).`,
     ).toBeLessThan(r.w1_sql);
 
-    // W4 — SCALE-gated. The seek's per-row cursor cost only dominates a large MV (accounts × months); below
-    // ~4k MV rows the seek is fine (often faster), so the full-scan workaround isn't even justified there.
-    // gen-books fixtures are narrow (9 accounts) → the MV stays small → this is informational until a
-    // wide-account fixture pushes the MV over the threshold, at which point it becomes a live tripwire.
+    // W4 — revert guard (scale-gated: below ~4k MV rows both are a few ms and the ratio is noise).
     const W4_MIN_MV_ROWS = 4000;
     if (r.mvRows >= W4_MIN_MV_ROWS) {
       expect(
-        r.w4_scan,
-        `W4 tripwire: index-seek (${r.w4_seek}ms) ≤ MV full-scan (${r.w4_scan}ms) at ${r.mvRows} MV rows — the ` +
-        `seek may be getAll-batched now; consider deleting the full-scan workaround (quereus-workarounds.md W4).`,
-      ).toBeLessThan(r.w4_seek);
+        r.w4_seek,
+        `W4 revert guard: natural MV read (${r.w4_seek}ms) is >1.5× the retired full scan (${r.w4_scan}ms) at ` +
+        `${r.mvRows} MV rows — check its plan; flip BALANCE_MV_RANGE back if it regressed (quereus-workarounds.md W4).`,
+      ).toBeLessThan(r.w4_scan * 1.5);
     } else {
-      console.log(`  [W4] not asserted — MV only ${r.mvRows} rows (< ${W4_MIN_MV_ROWS}); the workaround is a ` +
-        `large-MV optimization. Use a wide-account fixture to activate this tripwire.`);
+      console.log(`  [W4] not asserted — MV only ${r.mvRows} rows (< ${W4_MIN_MV_ROWS}).`);
     }
 
     // W3 — the no-range-seek gap: `WHERE entity_id=? AND date<=?` seeks the entity then walks/filters the
@@ -146,12 +141,12 @@ test.describe('quereus-local workaround tripwires', () => {
       `consider dropping the month-bucket decomposition (quereus-workarounds.md W3).`,
     ).toBeLessThan(r.w3_naive);
 
-    // W5 — a single aggregate value over a range costs O(table); we denormalize it onto `entity` instead.
+    // W5 revert guard — the balance-sheet horizon must stay a boundary read, far below a full scan.
     expect(
-      r.w5_denorm,
-      `W5 tripwire: max(date) (${r.w5_naive}ms) ≤ reading entity.max_entry_date (${r.w5_denorm}ms) — max() over ` +
-      `an indexed column may be O(1) now; consider dropping the denormalized columns (quereus-workarounds.md W5).`,
-    ).toBeLessThan(r.w5_naive);
+      r.w5_max,
+      `W5 revert guard: max(txn.date) took ${r.w5_max}ms vs ${r.w5_scan}ms for a full read of txn — the index-boundary ` +
+      `read regressed to a scan (quereus-workarounds.md W5; getBalanceSheet horizon).`,
+    ).toBeLessThan(r.w5_scan * 0.25);
 
     // Ledger revert guard: the targeted O(account) read must materially beat the full-scan fallback. Same-run
     // ratio, drift-immune. If a typical account is no faster than the busiest (fallback) one, the targeted

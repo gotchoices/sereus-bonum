@@ -15,9 +15,10 @@ are in one of those, we've given the feedback that helps and we stop poking.
 - Upstream issues: [quereus#30](https://github.com/gotchoices/quereus/issues/30),
   [quereus#31](https://github.com/gotchoices/quereus/issues/31); earlier reports `tmp/quereus-*.md`
 
-**Currently on:** `@quereus/quereus` **5.0.0** · `@quereus/store` 5.0.0 · `@quereus/plugin-indexeddb`
-5.0.0 · `@optimystic/db-*` 1.26.0 · `@serfab/cadre-core` 1.22.0 · `p2p-fret` 1.3.0
-**Last reviewed:** 2026-11-08 — no workaround retired by 4.25–5.0. Open upstream: #30 (tracked under #35), #35, #36, #37;
+**Currently on:** `@quereus/quereus` **5.4.0** · `@quereus/store` 5.4.0 · `@quereus/plugin-indexeddb`
+5.4.0 · `@optimystic/db-*` 1.26.0 · `@serfab/cadre-core` 1.22.0 · `p2p-fret` 1.3.0
+**Last reviewed:** 2026-11-11 — on 5.4, **W5's `max_entry_date` retired** (5.1 backward index walk) and **W4's
+full-scan read retired** (natural range now a primary-key prefix seek); both behind revert guards (schema v9). Open upstream: #30 (tracked under #35), #35, #36 (LIMIT half shipped in 5.4 — verified 205→8 ms; index-only half open), #37;
 #32/#33 fixed in 4.26 but didn't bite our store schema.
 
 ---
@@ -73,14 +74,14 @@ cost when it's inherent to the data volume (a whole-entity aggregate must read e
 |---|---|---|---|
 | **W1** ledger read | kludge (hand-rolled INL) | active | store batching INL multi-seeks — the CTE-join switch is ready |
 | **W2** `entity_id` / `period` on `entry` | **architecture** (locality denorm; `period` also feeds the MV) | principled-and-kept | — |
-| **W3 / W4** monthly balance MV | **architecture** (materialized period balances) | principled-and-kept | read detail only — the planner full-scans it fine now |
-| **W5** `entity` rollups (`max_entry_date`, `entry_periods`, `reckoning_units`) | kludge (denormalized aggregate) | active | [quereus#31](https://github.com/gotchoices/quereus/issues/31) — index-boundary min/max |
+| **W3 / W4** monthly balance MV | **architecture** (materialized period balances) | principled-and-kept; W4's full-scan read **reverted** (5.4.0) | W3: index-only range reads ([quereus#36](https://github.com/gotchoices/quereus/issues/36)) |
+| **W5** `entity` rollups (`entry_periods`, `reckoning_units`) | kludge (denormalized aggregate) | active; `max_entry_date` **reverted** (5.4.0, schema v9) | [quereus#37](https://github.com/gotchoices/quereus/issues/37) — DISTINCT → GROUP BY / MV |
 | **W6** cost basis as an MV measure | not a hack (incremental MV maintenance) | principled-and-kept | — |
 | **W7** FK-disable on cascade delete | kludge | **reverted** (4.16.0) | — |
 | **W8** `splitStatements` | not a hack (app expedience) | — | — |
 
-Only **W1** and **W5** remain active kludges — both with a live upstream path
-([quereus#30](https://github.com/gotchoices/quereus/issues/30) / #31). Everything else is reverted, or
+Only **W1** and **W5** (the two DISTINCT sets) remain active kludges — both with a live upstream path
+([quereus#35](https://github.com/gotchoices/quereus/issues/35) / [#37](https://github.com/gotchoices/quereus/issues/37)). Everything else is reverted, or
 principled architecture we're no longer second-guessing. The `Wn` numbering is kept because code comments and
 issues reference it; treat the classification above as authoritative, not the "workaround" label on each entry.
 
@@ -147,7 +148,7 @@ seek wins, delete the month-bucket regimes.
 the index holds every selected column (verified with a covering index: identical per-row cost). Revert trigger is
 therefore *covered/index-only reads in the store* — filed [quereus#36](https://github.com/gotchoices/quereus/issues/36).
 
-### W4 — Full-scan the monthly MV instead of seeking it
+### W4 — Full-scan the monthly MV instead of seeking it  *(REVERTED on 5.4.0)*
 **Where:** `getBalanceSheet` forward regime (`SELECT … FROM ${MONTHLY_MV}` with no WHERE, filtered in JS).
 **Instead of:** `WHERE entity_id = ? AND period < ?`, which has a perfectly good index.
 **Why:** the index seek is ~10× *slower* than scanning the whole MV (2,375 ms vs 227 ms for the same
@@ -159,8 +160,15 @@ wide-key index `(entity_id, period, account_id, balance)` gives a covered O(resu
 old/selective date) but loses for recent/large ranges (301ms) and costs a wide index on every write — not
 worth it while our balance-sheet ranges are large. See `tmp/quereus-mv-covering-feedback.md`.
 **Revert test:** the `tripwires.spec.ts` W4 assertion; when the range seek beats the full scan, use it.
+**Update (2026-11-11, 5.4.0): reverted.** Production's natural `WHERE entity_id = ? AND period < ?` (no extra index)
+now plans as an `INDEX SEEK … USING primary` on the MV's `entity_id` key prefix, filtering `period` on the way — O(the
+entity's MV rows), where the full scan was O(every entity's). On books-wide (single entity, 7,230 MV rows) it ties
+the full scan (108 vs 103 ms; 94 vs 100 ms for an older date), so it passes both gates. `BALANCE_MV_RANGE` is now
+`'sql-range'`, the full scan stays switchable. We still add **no** `(entity_id, period)` index: the old tripwire's
+index-range seek was a coin-flip against the scan (157–164 vs 138–189 ms over four runs) and would cost a write per
+entry. The tripwire is now a **revert guard**: it fails if the natural read climbs past 1.5× the retired scan.
 
-### W5 — Read-side denormalizations on `entity` (`max_entry_date`, `reckoning_units`, `entry_periods`)
+### W5 — Read-side denormalizations on `entity` (`reckoning_units`, `entry_periods`; `max_entry_date` reverted)
 **Where:** `schema.qsql`; maintained in `noteTransaction` / `bulkImport`; read via the `getEntity()` call
 `getBalanceSheet` already makes (1 ms).
 **Instead of:** `SELECT max(date) …`, `SELECT DISTINCT value_unit …` per report.
@@ -176,6 +184,17 @@ query directly. Fails the asymptotic test today — `max(date)` is O(table) — 
 the equivalent `… group by period` is answered from the monthly MV (150 ms) — DISTINCT isn't normalized to GROUP BY,
 so it misses MV substitution — filed [quereus#37](https://github.com/gotchoices/quereus/issues/37). Both still lose to
 the 1 ms denormalized read, so `entry_periods` stays.
+**Update (2026-11-08, 5.1.0): `max_entry_date` is now revertable.** 5.1 reads an ascending index backwards on the store,
+so `select max(date) from txn where entity_id = ?` is a 9 ms boundary read (`LIMIT 1` over `idx_txn_entity_date`;
+was 235 ms) and returns the same horizon (an entry's date is its txn's date). It passes both revert gates — O(log n),
+imperceptible. Use `txn.date` (NOT NULL), not `entry.date`: on the declared-nullable `entry.date` the bound is still
+withheld and `max` full-scans. The live value is also more correct: the denorm is raised-only and overstates the
+horizon after deletes.
+**Update (2026-11-11, 5.4.0): `max_entry_date` reverted** (schema v9). `getBalanceSheet` reads the horizon live as
+`max(date) from txn where entity_id = ?`, the column and its write-side maintenance are gone, and the W5 tripwire is a
+revert guard (live max ~8–19 ms vs a full read of `txn` ~141–147 ms). `economy.spec.ts` "future-dated entries" pins the
+behaviour, including delete (mutation-checked: pinning the horizon to today fails it). The same bump made
+`entry.entity_id` / `date` / `period` `NOT NULL` and extended `idx_txn_entity_date` to `(entity_id, date, created_at)`.
 
 ### W6 — Cost basis as a second MV measure
 **Where:** `db.ts` — `SUM(COALESCE(value, amount)) AS cost` on both MVs.
