@@ -1,0 +1,11 @@
+{
+  "name": "bonum-stack-repros",
+  "private": true,
+  "description": "Minimal reproductions against the Sereus stack (docs/sereus-findings.md). Bare stack, no Bonum code unless a repro needs it.",
+  "type": "module",
+  "dependencies": {
+    "@optimystic/db-p2p-storage-fs": "1.26.0",
+    "@quereus/quereus": "5.4.0",
+    "@serfab/quereus-plugin-sereus": "1.22.0"
+  }
+}

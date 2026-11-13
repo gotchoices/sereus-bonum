@@ -1,17 +1,31 @@
 {
   "name": "bonum",
   "private": true,
-  "description": "Bonum app family. Workspace root for packages/* and apps/cli (test/stack joins when it exists); apps/web is not a member (docs/app-family.md).",
+  "description": "Bonum app family. Workspace root for packages/*, apps/cli and test/stack; apps/web is not a member (docs/app-family.md).",
   "packageManager": "yarn@4.3.1",
   "type": "module",
   "workspaces": [
     "packages/*",
-    "apps/cli"
+    "apps/cli",
+    "test/stack"
   ],
   "scripts": {
     "build": "yarn workspaces foreach --all --topological run build",
     "test": "yarn workspaces foreach --all run test",
     "typecheck": "yarn workspaces foreach --all run typecheck",
     "cli": "yarn workspace @bonum/core build && yarn workspace bonum-cli build && node apps/cli/dist/bonum.js"
+  },
+  "resolutions": {
+    "@quereus/quereus": "5.4.0",
+    "@quereus/isolation": "5.4.0",
+    "@quereus/store": "5.4.0",
+    "@optimystic/db-core": "1.26.0",
+    "@optimystic/db-p2p": "1.26.0",
+    "@optimystic/db-p2p-storage-fs": "1.26.0",
+    "@optimystic/quereus-plugin-optimystic": "1.26.0",
+    "@optimystic/quereus-plugin-crypto": "1.26.0",
+    "@serfab/cadre-core": "1.22.0",
+    "@libp2p/interface": "3.3.0",
+    "libp2p": "3.3.11"
   }
 }

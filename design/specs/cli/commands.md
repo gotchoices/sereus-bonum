@@ -72,7 +72,7 @@ the books remain on your other devices.
 
 | Command | Does |
 |---|---|
-| `sync [<book>…]` | Bring each configured entity in line with its source file (all books, or the ones named). Paused books are skipped |
+| `sync [--force] [<book>…]` | Bring each configured entity in line with its source file (all books, or the ones named). Paused books are skipped |
 | `pause [<book>…]` · `resume [<book>…]` | Stop or restart syncing a book (or all books) while you try things out in Bonum. `status` shows what is paused |
 | `import <file> --entity <name>` | One-off merge (add-only) of a single file; creates the entity if needed |
 | `sources` | The source formats this installation can read (`gnucash` today) |
@@ -101,7 +101,12 @@ books:
   safety stop. Use `pause` to keep them while you test.
 - A book's transaction changes are written all-or-nothing; account moves and removals follow, and an
   interrupted sync is finished by the next one. An unchanged file writes nothing.
-- Per book it prints `book  entity  created  updated  deleted  unchanged  incomplete  ms`.
+- Per book it prints `book  entity  created  updated  deleted  unchanged  incomplete  ms  status`, where
+  `status` is `synced` or `unchanged`.
+- **An unchanged file is skipped.** The file's SHA-256 is recorded with each sync. When the bytes, the mode
+  and the target entity are all the same as last time, the book is reported `unchanged` without being read
+  (milliseconds instead of seconds). So a Bonum-side test write in a mirrored entity survives until the file
+  next changes. `--force` does a full pass regardless.
 - **Incomplete** transactions (an unresolved account, for example) are not guessed at. They are counted,
   left unwritten, and finished later in the web app's import review. Exit code 3 says some were left.
 - Accounts are resolved automatically, as the web import does: by stored source identity, then by name,

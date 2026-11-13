@@ -1,6 +1,7 @@
 // The commands (design/specs/cli/commands.md § Commands). Each is a few data-layer calls.
 import { readFileSync, writeFileSync, mkdirSync, readdirSync, rmSync, existsSync, statSync } from 'node:fs';
 import { join, basename } from 'node:path';
+import { createHash } from 'node:crypto';
 import { parseArgs } from 'node:util';
 import type { Entity, Unit } from '@bonum/core/model';
 import { formatForInput, presentBalance } from '@bonum/core/report';
@@ -11,17 +12,20 @@ import { CliError, EXIT, usage } from './errors.js';
 import { printRows, printKeyValues, note, type OutputOptions } from './output.js';
 import { openBooks, sources, type Books } from './host.js';
 import type { Profile, BookConfig } from './profile.js';
+import { CliNode } from './node.js';
 
 export interface Context {
   profile: Profile;
   out: OutputOptions;
+  /** `--wait`: seconds to wait for a strand profile's node and books. */
+  waitSeconds: number;
 }
 
 type Command = (ctx: Context, args: string[]) => Promise<number>;
 
 /** Open the books for the length of `fn`, always closing them (LevelDB holds a lock while open). */
-async function withBooks<T>(ctx: Context, fn: (books: Books) => Promise<T>): Promise<T> {
-  const books = await openBooks(ctx.profile);
+async function withBooks<T>(ctx: Context, fn: (books: Books) => Promise<T>, found?: { strandName: string }): Promise<T> {
+  const books = await openBooks(ctx.profile, { waitSeconds: ctx.waitSeconds, found });
   try {
     return await fn(books);
   } finally {
@@ -61,12 +65,41 @@ const decimal = (amount: number, unit: Unit | undefined) => formatForInput(amoun
 
 const init: Command = async (ctx, args) => {
   const { values } = parseArgs({ args, options: { strand: { type: 'boolean' } } });
-  if (values.strand) throw new CliError(EXIT.error, 'strand profiles arrive with phase J5; run `bonum init` for local books');
   if (ctx.profile.exists()) throw new CliError(EXIT.error, `profile "${ctx.profile.name}" already exists at ${ctx.profile.dir}`);
+  if (values.strand) {
+    // A new party: its node identity and owner key are made on the first start (owner genesis).
+    ctx.profile.create('strand');
+    const json = ctx.profile.read();
+    const node = new CliNode({ dir: ctx.profile.dir, partyId: json.partyId!, relays: [], listen: [], waitMs: ctx.waitSeconds * 1000 });
+    const release = ctx.profile.lock();
+    try {
+      await node.start();
+      printKeyValues([['profile', ctx.profile.name], ['dir', ctx.profile.dir], ['store', 'strand'], ['party', json.partyId],
+        ['peer', node.running.peerId?.toString()], ['owner', node.owner ? 'yes' : 'no']], ctx.out);
+    } finally {
+      await node.stop();
+      release();
+    }
+    note('Created. Found your books with: bonum found "<name>"');
+    return EXIT.ok;
+  }
   ctx.profile.create('local');
   await withBooks(ctx, async () => undefined); // founds the books: schema + base catalog
   printKeyValues([['profile', ctx.profile.name], ['dir', ctx.profile.dir], ['store', 'local']], ctx.out);
   note(`Created. List your GnuCash files in ${ctx.profile.booksFile}, then run: bonum sync`);
+  return EXIT.ok;
+};
+
+const found: Command = async (ctx, args) => {
+  const name = args.join(' ').trim();
+  if (!name) throw usage('usage: bonum found <name>');
+  const json = ctx.profile.read();
+  if (json.store !== 'strand') throw new CliError(EXIT.error, 'found is for strand profiles (bonum init --strand); local books exist from init');
+  if (json.strandId) throw new CliError(EXIT.error, `this profile's books are already founded: "${json.strandName}" (${json.strandId})`);
+  await withBooks(ctx, async () => undefined, { strandName: name }); // founds the strand, seeds the base catalog
+  const after = ctx.profile.read();
+  printKeyValues([['books', name], ['strand', after.strandId]], ctx.out);
+  note(`Founded. List your GnuCash files in ${ctx.profile.booksFile}, then run: bonum sync`);
   return EXIT.ok;
 };
 
@@ -75,10 +108,9 @@ const status: Command = async (ctx) => {
   const state = ctx.profile.state();
   const books = ctx.profile.books();
   const entities = await withBooks(ctx, (b) => b.data.getEntities());
-  const pairs: [string, string | number][] = [
-    ['profile', ctx.profile.name], ['dir', ctx.profile.dir], ['store', p.store],
-    ['entities', entities.length], ['books', books.length],
-  ];
+  const pairs: [string, string | number][] = [['profile', ctx.profile.name], ['dir', ctx.profile.dir], ['store', p.store]];
+  if (p.store === 'strand') pairs.push(['party', p.partyId ?? ''], ['strand', p.strandId ? `${p.strandName} (${p.strandId})` : 'none yet']);
+  pairs.push(['entities', entities.length], ['books', books.length]);
   for (const book of books) {
     const last = state.lastSync[book.name];
     const paused = state.paused.includes(book.name) || state.paused.includes('*');
@@ -135,18 +167,21 @@ function readBookFile(book: Pick<BookConfig, 'file' | 'name'>): Uint8Array {
 }
 
 /** Bring one file's entity in line with it (creating the entity on the first sync). */
-async function syncOne(books: Books, book: Pick<BookConfig, 'file' | 'name' | 'entity' | 'mode'>) {
+async function syncOne(books: Books, book: Pick<BookConfig, 'file' | 'name' | 'entity' | 'mode'>, bytes = readBookFile(book)) {
   const t0 = performance.now();
-  const parsed = await books.imports.parse(book.file, readBookFile(book));
+  const parsed = await books.imports.parse(book.file, bytes);
   const existing = (await books.data.getEntities()).filter((e) => e.name.toLowerCase() === book.entity.toLowerCase());
   if (existing.length > 1) throw new CliError(EXIT.name, `${book.name}: ${existing.length} entities are named "${book.entity}"`);
   const result = await books.imports.sync(parsed, existing.length ? { entityId: existing[0].id } : { entityName: book.entity }, book.mode);
   return { result, ms: Math.round(performance.now() - t0) };
 }
 
-const SYNC_COLUMNS = ['book', 'entity', 'created', 'updated', 'deleted', 'unchanged', 'incomplete', 'ms'];
+const SYNC_COLUMNS = ['book', 'entity', 'created', 'updated', 'deleted', 'unchanged', 'incomplete', 'ms', 'status'];
 
-const sync: Command = async (ctx, args) => {
+const sha256 = (bytes: Uint8Array) => createHash('sha256').update(bytes).digest('hex');
+
+const sync: Command = async (ctx, argv) => {
+  const { values, positionals: args } = parseArgs({ args: argv, allowPositionals: true, options: { force: { type: 'boolean' } } });
   const configured = ctx.profile.books();
   if (!configured.length) {
     note(`No books configured. Add them to ${ctx.profile.booksFile}, for example:\n\nbooks:\n  - file: ~/books/Kyle.gnucash\n    entity: Kyle`);
@@ -163,14 +198,32 @@ const sync: Command = async (ctx, args) => {
   await withBooks(ctx, async (books) => {
     for (const book of chosen) {
       if (paused(book)) { note(`${book.name}: paused (bonum resume ${book.name})`); continue; }
-      const { result, ms } = await syncOne(books, book);
+      const t0 = performance.now();
+      const bytes = readBookFile(book);
+      const hash = sha256(bytes);
+      const last = state.lastSync[book.name];
+      // The same bytes, synced the same way into an entity that's still there: nothing can have changed on the
+      // source side, so skip the parse and compare. (Bonum-side edits to a mirrored entity then survive until the
+      // file changes; --force does a full pass regardless.)
+      if (!values.force && last?.sha256 === hash && last.mode === book.mode && last.entityId
+          && await books.data.getEntity(last.entityId)) {
+        rows.push({
+          book: book.name, entity: book.entity, created: 0, updated: 0, deleted: 0, unchanged: last.created + (last.updated ?? 0) + last.existing,
+          incomplete: last.incomplete, ms: Math.round(performance.now() - t0), status: 'unchanged',
+        });
+        if (last.incomplete) review = true;
+        continue;
+      }
+      const { result, ms } = await syncOne(books, book, bytes);
       if (result.incomplete) review = true;
       rows.push({
         book: book.name, entity: book.entity, created: result.transactionsImported, updated: result.transactionsUpdated,
         deleted: result.transactionsDeleted, unchanged: result.transactionsDuplicate, incomplete: result.incomplete, ms,
+        status: 'synced',
       });
       state.lastSync[book.name] = {
-        at: new Date().toISOString(), created: result.transactionsImported, updated: result.transactionsUpdated,
+        at: new Date().toISOString(), sha256: hash, mode: book.mode, entityId: result.entityId,
+        created: result.transactionsImported, updated: result.transactionsUpdated,
         deleted: result.transactionsDeleted, existing: result.transactionsDuplicate, incomplete: result.incomplete, ms,
       };
       ctx.profile.saveState(state);
@@ -188,7 +241,7 @@ const importCmd: Command = async (ctx, args) => {
   const { result, ms } = await withBooks(ctx, (books) => syncOne(books, { file, name: basename(file), entity: values.entity!, mode: 'merge' }));
   printRows(SYNC_COLUMNS, [{
     book: basename(file), entity: values.entity, created: result.transactionsImported, updated: 0, deleted: 0,
-    unchanged: result.transactionsDuplicate, incomplete: result.incomplete, ms,
+    unchanged: result.transactionsDuplicate, incomplete: result.incomplete, ms, status: 'synced',
   }], ctx.out);
   return result.incomplete ? EXIT.review : EXIT.ok;
 };
@@ -313,11 +366,12 @@ const restore: Command = async (ctx, args) => {
 };
 
 export const COMMANDS: Record<string, { run: Command; help: string }> = {
-  init: { run: init, help: 'init                          create this profile (local books)' },
+  init: { run: init, help: 'init [--strand]               create this profile: local books, or a Sereus party' },
+  found: { run: found, help: 'found <name>                  found this party\'s books (strand profiles)' },
   status: { run: status, help: 'status                        profile, books, last sync' },
   entities: { run: entitiesCmd, help: 'entities                      list entities' },
   accounts: { run: accountsCmd, help: 'accounts <entity>             chart of accounts with balances' },
-  sync: { run: sync, help: 'sync [<book>…]                bring configured books in line with their source files' },
+  sync: { run: sync, help: 'sync [--force] [<book>…]      bring configured books in line with their source files' },
   pause: { run: pauseOrResume(true), help: 'pause [<book>…]               stop syncing a book (or all)' },
   resume: { run: pauseOrResume(false), help: 'resume [<book>…]              start syncing again' },
   import: { run: importCmd, help: 'import <file> --entity <name> one-off add-only merge of a file' },

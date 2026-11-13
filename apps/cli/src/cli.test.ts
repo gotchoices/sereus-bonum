@@ -38,6 +38,24 @@ describe('bonum (built CLI)', () => {
     expect(jsonLines(second.out)[0]).toMatchObject({ created: 0, unchanged: 1 });
   });
 
+  it('skips a file identical to the last sync, and syncs again once it changes or with --force', () => {
+    expect(jsonLines(bonum('--json', 'sync').out)[0]).toMatchObject({ status: 'unchanged', unchanged: 1, created: 0 });
+    // A test write in Bonum survives while the file is unchanged...
+    const db = (sql: string) => bonum('sql', sql);
+    db(`insert into txn (id, entity_id, date, memo, created_at, updated_at)
+        select 'typed', id, '2024-06-01', 'typed in Bonum', '', '' from entity where name = 'Sample'`);
+    expect(db("select count(*) from txn").out).toBe('2\n');
+    expect(jsonLines(bonum('--json', 'sync').out)[0]).toMatchObject({ status: 'unchanged' });
+    expect(db("select count(*) from txn").out).toBe('2\n');
+    // ...and --force mirrors it away.
+    expect(jsonLines(bonum('--json', 'sync', '--force').out)[0]).toMatchObject({ status: 'synced', deleted: 1, unchanged: 1 });
+    expect(db("select count(*) from txn").out).toBe('1\n');
+    // An edited file is synced in full.
+    writeFileSync(join(home, 'sample.gnucash'), GNUCASH_SAMPLE_XML.replace('Buy Viper', 'Buy Viper fund'));
+    expect(jsonLines(bonum('--json', 'sync').out)[0]).toMatchObject({ status: 'synced', updated: 1 });
+    expect(jsonLines(bonum('--json', 'sync').out)[0]).toMatchObject({ status: 'unchanged' });
+  });
+
   it('reports the books, answers SQL, and keeps stdout to data', () => {
     const bs = jsonLines(bonum('--json', 'report', 'balance-sheet', '--entity', 'Sample').out);
     expect(bs).toContainEqual({ type: 'ASSET', account: expect.stringContaining('Checking'), unit: 'USD', balance: '-500.00' });

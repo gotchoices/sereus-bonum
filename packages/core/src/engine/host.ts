@@ -32,6 +32,8 @@ export interface StrandStore {
    * strand: a joining device must not write before its first sync.
    */
   founder: boolean;
+  /** Budget per commit for bulk writes, as the rows' JSON (default STRAND_COMMIT_BYTES, 1 MiB). */
+  maxCommitBytes?: number;
 }
 
 /** What gets seeded into new books beyond the base catalog (units + account groups). */

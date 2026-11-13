@@ -15,6 +15,7 @@ global options:
   --home <dir>           where profiles live (default $BONUM_HOME, else ~/.bonum)
   --json | --csv         output format (default: tab-separated)
   --header               print a header line (tab-separated output)
+  --wait <seconds>       strand profiles: how long to wait for the node and books (default 30)
   -v, --verbose          engine log lines on stderr
   -h, --help · --version
 
@@ -23,8 +24,8 @@ ${Object.values(COMMANDS).map((c) => `  ${c.help}`).join('\n')}
 `;
 
 export async function main(argv: string[]): Promise<number> {
-  const opts: { profile?: string; home?: string; format: Format; header: boolean; verbose: boolean } =
-    { format: 'tsv', header: false, verbose: false };
+  const opts: { profile?: string; home?: string; format: Format; header: boolean; verbose: boolean; wait: number } =
+    { format: 'tsv', header: false, verbose: false, wait: 30 };
   let i = 0;
   const value = (flag: string) => {
     const v = argv[++i];
@@ -35,6 +36,10 @@ export async function main(argv: string[]): Promise<number> {
     const a = argv[i];
     if (a === '-p' || a === '--profile') opts.profile = value(a);
     else if (a === '--home') opts.home = value(a);
+    else if (a === '--wait') {
+      opts.wait = Number(value(a));
+      if (!(opts.wait > 0)) throw new CliError(EXIT.usage, '--wait takes a number of seconds');
+    }
     else if (a === '--json') opts.format = 'json';
     else if (a === '--csv') opts.format = 'csv';
     else if (a === '--header') opts.header = true;
@@ -60,7 +65,7 @@ export async function main(argv: string[]): Promise<number> {
 
   configureLogging(opts.verbose);
   return COMMANDS[command].run(
-    { profile: Profile.fromOptions(opts), out: { format: opts.format, header: opts.header } },
+    { profile: Profile.fromOptions(opts), out: { format: opts.format, header: opts.header }, waitSeconds: opts.wait },
     args,
   );
 }

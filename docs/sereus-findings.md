@@ -54,4 +54,71 @@ Directly relevant to report speed on the strand.
 
 ## Reproduced / filed
 
-*(none yet)*
+### S7 — A transaction over 7.5 MiB fails late, and sometimes with the wrong error  🧪
+**Seen:** `bonum sync` mirroring Kyle.gnucash (18,414 txns, ~56k rows, one SQL transaction) into a solo strand ran
+for 4 min 23 s of CPU, peaked at 3.3 GB RSS, then failed with `BlockTooLargeError` (a 9.2 MB block).
+**The contract (fine):** Optimystic caps a transaction's pend, and any block, at 7.5 MiB (`MAX_TRANSACTION_BYTES`,
+db-core `network/transaction-size.js`): *"A writer with more to save than this splits it into several transactions."*
+Bonum's bulk write has to split on a strand: see "Meanwhile".
+**Repro:** `node test/stack/large-transaction.mjs 1 4 10` (bare stack: quereus-plugin-sereus, solo node, network
+transactor, file storage; rows of ~1 KiB inside one `begin … commit`):
+
+| data | outcome |
+|---|---|
+| 1 MiB | committed |
+| 4 MiB | `TransactionTooLargeError`: encodes to 8.9 MB. Correct, and its advice is right |
+| 10 MiB | `BlockTooLargeError`: an 11.5 MB block. The **wrong** error: block-size.js says it should only name "a block that outgrew the limit some other way" |
+
+**Also:** (a) the encoded pend is ~2.2× the row data, so a transaction holds only ~3.4 MiB of rows. Worth stating in
+the docs, since writers must size their batches. (b) The limit is found only at commit, after all staging: Bonum's
+case spent minutes and gigabytes first. A size check while staging would fail fast. (c) Staging blocks the event loop
+for the whole transaction (a 100 ms timer never fired during 10–20 s runs).
+**Ask:** check transaction size before block size (or make the block error carry the transaction advice); consider
+an early size check while staging; document the ~2.2× encoding factor.
+**Meanwhile:** the engine splits bulk writes on strand stores into commits of whole transactions (each with all its
+entries, so every commit leaves the books balanced).
+
+### S8 — Solo strand: commits stall for seconds, idle, at data growth points  🧪
+**Repro:** `node test/stack/commit-latency.mjs 60 50` (same bare setup; sequential transactions of 50 rows × ~230 bytes).
+Median commit 140–330 ms, flat as the table grows, but individual commits take **4–9 s with almost no CPU** (an
+8.7 s commit used 55 ms of CPU), so the commit is waiting, not working:
+
+| rows per commit | stalled commits (wall s, CPU s) | rows committed before the first stall |
+|---|---|---|
+| 50 | #43 (7.2), #43 (6.6, 0.9), #43 (5.9, 0.4); one run also #21 (5.0) | ~2,150 (3 of 4 runs) |
+| 100 | #26 (6.3), #44 (4.3); #26 (6.3, 0.5), #48 (7.2, 0.5) | ~2,600 |
+| 25 | #60 (8.7, 0.06), then #61–62 (3–4 s) | ~1,500 |
+
+The first stall lands at a consistent point in the data, roughly independent of commit size, and repeats later. That
+suggests a structural event (a log or tree block rolling over at `BLOCK_TARGET_BYTES`?) whose new block waits on a
+timeout (a peer or cohort lookup on a node with no peers?). Measured on a loaded machine (load average 7–15).
+Commits 2–4 of some runs also wait ~2 s each.
+**Ask:** what does a solo node's commit wait for there? A single-member cohort should commit without a network wait.
+**Meanwhile:** nothing to do in Bonum. It adds seconds to large syncs.
+
+### S9 — Every block a commit touches stores its own full copy of the commit's proof  🧪
+**Seen:** mirroring Kyle.gnucash into a solo strand in batched commits (~1 MiB of rows each; 18,414 txns / 38,310
+entries; Bonum's tables carry 16 secondary indexes). Stopped after 10 of 15 commits at **7.0 GB** on disk, growing
+faster with each commit (0.8 → 1.9 GB per commit). The same book in the LevelDB store, with a second 11k-txn book,
+is **37 MB**.
+**Where it goes:** 94% is `proofs/`: 6.56 GB in 17,728 files. Block data is 176 MB, actions 131 MB, WAL 60 MB.
+Each `proofs/<rev>.json` is the commit's whole consensus record, `message.operations` included (the commit's
+complete set of operations, 89–541 KB here), and **a byte-identical copy is written under every block the commit
+touched**:
+
+| one commit | copies | each | total |
+|---|---|---|---|
+| largest | 3,383 | 528 KB | 1.75 GB |
+| next | 2,966 | 463 KB | 1.34 GB |
+| next | 2,742 | 428 KB | 1.15 GB |
+
+So storage per commit ≈ (blocks touched) × (size of the commit's operations). Both grow with the commit, and blocks
+touched grows as the trees grow. Total ≈ rows × batch size: quadratic in batch size and super-linear overall.
+**Bare repro:** `node test/stack/proof-copies.mjs 5 500 4` (one table, 4 indexes, 5 commits of 500 rows): block
+data 4.3 MB, proofs **24.4 MB** in 816 files but only 7 distinct proofs (a 43 KB one stored 267 times). The proof also
+grows commit by commit (12 → 43 KB) at a constant 500 rows.
+**Ask:** store the proof once per commit (keyed by its message hash) and reference it from each block revision.
+Also ask whether replication sends one copy per block too (network amplification on top of storage).
+**Meanwhile:** smaller commits cut it roughly in proportion, but don't fix it. The real books stay on local stores;
+strand work continues on the small fixtures.
+**Draft:** `tmp/optimystic-issue-proof-copies.md`.

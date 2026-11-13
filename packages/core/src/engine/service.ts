@@ -19,6 +19,7 @@ import { all, get, run, uuid, nowIso, ensureBalanceMV, dropBalanceMV, BALANCE_MV
 import { openLocalBooks } from './local.js';
 import { openStrandBooks } from './strand.js';
 import type { EngineOptions } from './host.js';
+import { splitForCommits, STRAND_COMMIT_BYTES } from './batches.js';
 import { valueReport, assertBalanced } from '../report/index.js';
 import type { NativeAccountBalance } from '../report/index.js';
 import { log } from '../log/index.js';
@@ -1132,12 +1133,40 @@ export class QuereusDataService implements DataService {
   // Bulk import (atomic)
   // ===========================================================================
 
+  /**
+   * One atomic write on a local store. On a strand the write is split into commits of whole transactions
+   * (batches.ts): Optimystic caps a transaction at 7.5 MiB (docs/sereus-findings.md S7), so a large import can't be
+   * one commit there. Every commit still leaves the books balanced, and an interrupted mirror converges on its next
+   * run.
+   */
   async bulkImport(data: BulkImportData): Promise<void> {
     const db = this.getDb();
+    const store = this.options.store;
+    const budget = store.kind === 'strand' ? store.maxCommitBytes ?? STRAND_COMMIT_BYTES : Infinity;
     // Drop the balance MV during the bulk load so 17k+ inserts don't each pay incremental maintenance;
     // rebuild it once afterwards (one grouped scan). DDL runs outside the transaction.
     try { await dropBalanceMV(db); } catch { /* ignore */ }
     try { await dropMonthlyMV(db); } catch { /* ignore */ }
+    try {
+      const batches = splitForCommits(data, budget);
+      for (const [i, batch] of batches.entries()) {
+        if (batches.length > 1) log.data.info(`[Quereus] bulk write ${i + 1}/${batches.length}`);
+        await this.writeBatch(db, batch);
+      }
+    } finally {
+      try { await ensureBalanceMV(db); } catch { /* ignore */ } // rebuild once over the loaded data
+      try { await ensureMonthlyMV(db); } catch { /* ignore */ }
+      // Populate planner statistics over the freshly-loaded data. Without stats the planner falls back to
+      // heuristics and, e.g., hash-joins + full-scans the unfiltered side of a selective join (~60× slower);
+      // with stats it chooses an index-nested-loop. Stats persist in the store across reopens, so this one
+      // pass after bulk load covers every later read — no per-open cost. Incremental writes drift the stats
+      // slowly; a periodic re-ANALYZE strategy is TODO (tracked separately). See docs/quereus-workarounds.md.
+      try { await run(db, 'ANALYZE'); } catch { /* ignore — stats are an optimization, not correctness */ }
+    }
+  }
+
+  /** One commit of a bulk write. */
+  private async writeBatch(db: Database, data: BulkImportData): Promise<void> {
     await run(db, 'BEGIN');
     try {
       // Mirror: removed (or replaced) transactions go first, entries before their txn (fk_entry_txn).
@@ -1194,15 +1223,6 @@ export class QuereusDataService implements DataService {
     } catch (err) {
       try { await run(db, 'ROLLBACK'); } catch { /* ignore */ }
       throw err;
-    } finally {
-      try { await ensureBalanceMV(db); } catch { /* ignore */ } // rebuild once over the loaded data
-      try { await ensureMonthlyMV(db); } catch { /* ignore */ }
-      // Populate planner statistics over the freshly-loaded data. Without stats the planner falls back to
-      // heuristics and, e.g., hash-joins + full-scans the unfiltered side of a selective join (~60× slower);
-      // with stats it chooses an index-nested-loop. Stats persist in the store across reopens, so this one
-      // pass after bulk load covers every later read — no per-open cost. Incremental writes drift the stats
-      // slowly; a periodic re-ANALYZE strategy is TODO (tracked separately). See docs/quereus-workarounds.md.
-      try { await run(db, 'ANALYZE'); } catch { /* ignore — stats are an optimization, not correctness */ }
     }
   }
 }

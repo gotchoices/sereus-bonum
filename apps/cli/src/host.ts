@@ -7,10 +7,14 @@ import { gnucashSource, type XmlElement } from '@bonum/core/import/gnucash';
 import { configureLog } from '@bonum/core/log';
 import { CliError, EXIT } from './errors.js';
 import type { Profile } from './profile.js';
+import { CliNode } from './node.js';
+import { randomUUID } from 'node:crypto';
 
 export interface Books {
   data: QuereusDataService;
   imports: ImportService;
+  /** Strand profiles: the running cadre node. */
+  node?: CliNode;
   close(): Promise<void>;
 }
 
@@ -35,28 +39,73 @@ const parseXml = (text: string): XmlElement => {
 
 export const sources = [gnucashSource({ parseXml })];
 
+export interface OpenOptions {
+  /** Seconds to wait for a strand's node and books (`--wait`). */
+  waitSeconds?: number;
+  /** `found`: this run founds the books' strand, so it seeds them. */
+  found?: { strandName: string };
+}
+
 /** Open the profile's books. Throws CliError(5) if another process holds them. */
-export async function openBooks(profile: Profile): Promise<Books> {
-  const kind = profile.read().store;
-  if (kind !== 'local') throw new CliError(EXIT.error, 'strand profiles arrive with phase J5');
-  const data = createDataService({
-    store: {
-      kind: 'local',
-      plugin: async () => (await import('@quereus/plugin-leveldb/plugin')).default as unknown as StorePlugin,
-      config: { basePath: profile.dataDir },
-    },
-  });
+export async function openBooks(profile: Profile, opts: OpenOptions = {}): Promise<Books> {
+  const json = profile.read();
   const release = profile.lock();
+  let node: CliNode | undefined;
   try {
+    let data: QuereusDataService;
+    if (json.store === 'local') {
+      data = createDataService({
+        store: {
+          kind: 'local',
+          plugin: async () => (await import('@quereus/plugin-leveldb/plugin')).default as unknown as StorePlugin,
+          config: { basePath: profile.dataDir },
+        },
+      });
+    } else {
+      if (!json.strandId && !opts.found) throw new CliError(EXIT.error, `profile "${profile.name}" has no books yet (run: bonum found <name>)`);
+      node = new CliNode({
+        dir: profile.dir, partyId: json.partyId!, relays: json.relays ?? [], listen: json.listen ?? [],
+        waitMs: (opts.waitSeconds ?? 30) * 1000,
+      });
+      const started = node;
+      await started.start();
+      let strandId = json.strandId;
+      if (opts.found) {
+        strandId = randomUUID();
+        await started.found(strandId);
+        // Recorded at once: the strand exists in the cadre from here on, whatever happens next.
+        profile.write({ ...json, strandId, strandName: opts.found.strandName });
+      }
+      const instance = await started.attach(strandId!);
+      data = createDataService({
+        store: {
+          kind: 'strand',
+          founder: !!opts.found, // only the run that founds the strand seeds it
+          open: async () => instance.database!.getDatabase(),
+        },
+      });
+    }
     await data.initialize();
+    const imports = new ImportService({ data: async () => data, sources });
+    const stopNode = node;
+    return {
+      data, imports, node: stopNode,
+      close: async () => {
+        try {
+          await data.close();
+          await stopNode?.stop();
+        } finally {
+          release();
+        }
+      },
+    };
   } catch (e) {
+    await node?.stop().catch(() => undefined);
     release();
     // Belt and braces: the profile lock should have stopped a second process before the store did.
     if (isLocked(e)) throw new CliError(EXIT.unavailable, `profile "${profile.name}" is in use by another process`);
     throw e;
   }
-  const imports = new ImportService({ data: async () => data, sources });
-  return { data, imports, close: async () => { try { await data.close(); } finally { release(); } } };
 }
 
 function isLocked(e: unknown): boolean {

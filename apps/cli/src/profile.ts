@@ -2,12 +2,19 @@
 import { mkdirSync, readFileSync, writeFileSync, existsSync, chmodSync, openSync, closeSync, unlinkSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join, resolve, dirname } from 'node:path';
+import { randomUUID } from 'node:crypto';
 import { parse as parseYaml } from 'yaml';
 import { CliError, EXIT } from './errors.js';
 
 export interface ProfileJson {
   store: 'local' | 'strand';
   createdAt: string;
+  /** Strand profiles: this party, its books' strand (once founded or joined), and how the node is reached. */
+  partyId?: string;
+  strandId?: string;
+  strandName?: string;
+  relays?: string[];
+  listen?: string[];
 }
 
 export interface BookConfig {
@@ -21,6 +28,10 @@ export interface BookConfig {
 
 export interface SyncRecord {
   at: string;
+  /** SHA-256 of the file as last synced, the mode, and the entity it went into: an identical file is skipped. */
+  sha256?: string;
+  mode?: BookConfig['mode'];
+  entityId?: string;
   created: number;
   updated: number;
   deleted: number;
@@ -59,8 +70,14 @@ export class Profile {
     mkdirSync(this.dir, { recursive: true, mode: 0o700 });
     chmodSync(this.dir, 0o700);
     mkdirSync(this.dataDir, { recursive: true });
-    writeFileSync(this.profileFile, JSON.stringify({ store, createdAt: new Date().toISOString() } satisfies ProfileJson, null, 2) + '\n');
+    const json: ProfileJson = { store, createdAt: new Date().toISOString() };
+    if (store === 'strand') Object.assign(json, { partyId: randomUUID(), relays: [], listen: [] });
+    this.write(json);
     if (!existsSync(this.booksFile)) writeFileSync(this.booksFile, BOOKS_TEMPLATE);
+  }
+
+  write(json: ProfileJson): void {
+    writeFileSync(this.profileFile, JSON.stringify(json, null, 2) + '\n');
   }
 
   read(): ProfileJson {

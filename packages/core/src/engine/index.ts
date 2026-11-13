@@ -6,6 +6,7 @@ export type { EngineOptions, LocalStore, StrandStore, StorePlugin, StoreRegistra
 export { QuereusDataService } from './service.js';
 export { getQueryStats, resetQueryStats, all, get, run } from './sql.js';
 export * from './demo.js';
+export { splitForCommits, STRAND_COMMIT_BYTES } from './batches.js';
 
 /** Create the data service for these books. Call `initialize()` before use. */
 export function createDataService(options: EngineOptions): QuereusDataService {

@@ -638,11 +638,39 @@ Specs: [cli/commands.md](../design/specs/cli/commands.md), [domain/interfaces.md
     17k-txn import). The web import of the same file takes ~3 min. Profile it in its own right
     (LevelDB commit and fsync settings, the bulk write path) before the mirror work adds update and
     delete.
-- ⬜ **J5 CLI on a strand.** Its host: a `CadreNode` with cadre-core's file stores (key store,
-  joined-strands store, `FileRawStorage`). `init --strand` (party + owner key), `found`, `sync` into
-  the strand, `devices`, `invite-device`. The engine routes each entity to its strand's database
-  (entity → strand index; cross-entity reads fan out). First real multi-node work: expect findings
-  (S1 atomicity, S6 MVs on strands, the cost of N strands per device).
+- 🔄 **J5 CLI on a strand.**
+  - ✅ **J5a: the CLI's own node and books on a strand (2026-11-13).** `apps/cli/src/node.ts`: a cadre-core node with
+    cadre-core's file stores (key store, trusted owners, bootstrap peers, machines, network state) and
+    `FileRawStorage` per scope, modelled on Sereus Chat's serchat host. Owner genesis runs on every start, and
+    every block store is closed on stop (an unclosed store loses its last writes).
+    - **Commands:** `bonum init --strand` makes a party (identity and owner key; ~12 s). `bonum found "<name>"`
+      founds a closed strand (`type 'c'`, generated member key) and seeds its catalog (`founder: true`). Every
+      other command restarts the node, re-attaches the strand from the control network's offer
+      (`getDiscoveredStrands` → `addStrand` with Bonum's sApp config) and runs the same engine on it. Global
+      `--wait`.
+    - **Verified:** the sample book synced, read and reported correctly across separate processes. Each command
+      pays ~10 s to start (owner genesis + attach): one-shot cost, so `bonum serve` (J7) matters. Balance
+      sheets use the brute-force fallback (S6 confirmed in Node).
+    - **Engine:** on a strand, `bulkImport` now splits into commits of whole transactions under ~1 MiB of rows
+      each (`engine/batches.ts`, unit-tested). Optimystic caps a transaction at 7.5 MiB, so a book can't be
+      one commit (S7).
+    - **Kyle's real book does not fit on a strand yet.** The first try (one commit) failed after 4.4 min and
+      3.3 GB of RSS (S7). In batches it ran, slowly (S8's idle stalls), but storage grew quadratically to
+      **7 GB after 10 of 15 commits** (projected ~19 GB; LevelDB: 37 MB for two books). Cause: every block a
+      commit touches stores a full copy of the commit's proof (S9). Stopped there. The real books stay on local
+      stores until upstream addresses S9; strand work continues on small fixtures.
+    - **Repros** (bare stack, `test/stack/`): `large-transaction.mjs` (S7), `commit-latency.mjs` (S8),
+      `proof-copies.mjs` (S9). **Drafted upstream issues** (await approval): `tmp/optimystic-issue-large-transaction.md`,
+      `-solo-commit-stalls.md`, `-proof-copies.md`.
+  - ⬜ **J5b:** `devices`, `invite-device`, `owner-keys`, `relays`; the engine routes entities across strands. Then J6.
+  - ⚠️ **Open: the regression tripwire test fails on this machine since 2026-11-13 (not a code regression).** The
+    page's Vite client socket closes during the long books-wide seed (~35 s on the main thread), and Vite's client
+    then reloads the page ("Execution context was destroyed"). The dev server shows no close or restart, and the app
+    and the IndexedDB plugin don't reload. **It fails the same with the committed engine (HEAD 0b568c9) restored**,
+    so today's changes aren't the cause. Every other suite passes (check, unit, build, e2e 4/4, regression 6/7, p2p
+    smoke). Seen under load averages of 10–18. Disabling HMR on the test servers didn't help (reverted). Next: re-run
+    on a quiet machine; if it persists, check whether the root workspace install (Sereus stack, Re-optimizing
+    "because lockfile has changed") changed the web's dependency graph, e.g. via a worktree at the pre-J5 commit.
 - ⬜ **J6 The browser joins the cadre.** A Sereus settings screen (this device, my devices, owner
   keys, relays) built on `reference-app-web`'s cadre-web modules. `cadre.ts` is no longer a bare
   founder. The browser redeems the CLI's device invitation and sees the CLI-synced books. Spec the
@@ -675,6 +703,10 @@ Specs: [cli/commands.md](../design/specs/cli/commands.md), [domain/interfaces.md
     deleted (source and Bonum-made), rename, orphan account, move under another account, and
     reconcile state set then changed; mutation-checked. `protocol/schema.test.ts` guards W8, after the
     new trailing comment almost tripped it.
+  - **Unchanged files are skipped (2026-11-12).** `state.json` records each book's SHA-256, mode and
+    entity. An identical file is reported `unchanged` without parsing: Kyle 6.8 s → 83 ms, Loan_Investments
+    4.3 s → 10 ms. `sync --force` does a full pass. Bonum-side test writes in a mirrored entity therefore
+    survive until GnuCash changes the file (agreed 2026-11-12). Covered in `apps/cli/src/cli.test.ts`.
   - **Perf note:** a mirror that changes anything rebuilds both MVs and re-runs ANALYZE (~13 s on
     Kyle's books for a one-transaction change). Fine for cron; revisit with the sync perf item above.
 - ⬜ **J8 Sharing with other people.** Closed strands, strand invitations, additive-only migrations,

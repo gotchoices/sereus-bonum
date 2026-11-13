@@ -1,0 +1,137 @@
+// The CLI's cadre node (strand profiles): a cadre-core node kept on disk in the profile folder, with the file-backed
+// stores sereus's own cadre-cli uses. Modelled on Sereus Chat's serchat host (chat/apps/cli/src/host.ts); see
+// docs/app-family.md § The host. The node is shaped like a server: it listens when the profile says so and keeps no
+// hibernation, so it can be the always-on member of the cadre (`bonum serve`, J7).
+import { join } from 'node:path';
+import { CadreNode, DEFAULT_IDENTITY_KEY_ID, generateStrandMemberKey, type CadreNodeConfig, type StrandInstance } from '@serfab/cadre-core';
+import { FileKeyStore } from '@serfab/cadre-core/key-store-file';
+import { runOwnerGenesis } from '@serfab/cadre-core/edge-node';
+import { FileTrustedOwnerStore } from '@serfab/cadre-core/trusted-owner-store-file';
+import { FileBootstrapPeerStore } from '@serfab/cadre-core/bootstrap-peer-store-file';
+import { FileEnrolledMachineStore } from '@serfab/cadre-core/enrolled-machine-store-file';
+import { FileStrandNetworkStateStore } from '@serfab/cadre-core/strand-network-state-file';
+import { FileRawStorage } from '@optimystic/db-p2p-storage-fs';
+import { webSockets } from '@libp2p/websockets';
+import { circuitRelayTransport } from '@libp2p/circuit-relay-v2';
+import { SAPP_ID, SAPP_VERSION, appSchemaDDL } from '@bonum/core';
+import { CliError, EXIT } from './errors.js';
+import { note } from './output.js';
+
+/** Bonum's app config for every strand it attaches: the schema in its strand form (protocol/schema.ts). */
+export const BONUM_SAPP = { id: SAPP_ID, version: SAPP_VERSION, schema: appSchemaDDL(), signature: '' };
+
+export interface NodeOptions {
+  /** The profile folder: keys/, node/ and blocks/ live under it. */
+  dir: string;
+  partyId: string;
+  relays: string[];
+  listen: string[];
+  /** How long to wait for a strand to be offered and become writable. */
+  waitMs: number;
+}
+
+export class CliNode {
+  private node: CadreNode | null = null;
+  /**
+   * Every block store this host built. The one that builds a store closes it: Optimystic groups writes in memory
+   * and flushes on a timer, so a store left open loses its last writes when the process exits (measured by
+   * Sereus Chat: test/stack/offline-restart-hides-peer-rows.mjs).
+   */
+  private readonly stores: FileRawStorage[] = [];
+  private readonly keyStore: FileKeyStore;
+  owner = false;
+
+  constructor(private readonly opts: NodeOptions) {
+    this.keyStore = new FileKeyStore(join(opts.dir, 'keys'));
+  }
+
+  get running(): CadreNode {
+    if (!this.node) throw new Error('the cadre node is not running');
+    return this.node;
+  }
+
+  async start(): Promise<void> {
+    const { dir, partyId } = this.opts;
+    const nodeDir = join(dir, 'node');
+    const config: CadreNodeConfig = {
+      keyStore: this.keyStore,
+      identityKeyId: DEFAULT_IDENTITY_KEY_ID,
+      controlNetwork: { partyId, bootstrapNodes: [] },
+      profile: 'transaction',
+      storage: {
+        provider: (scope: string) => {
+          const store = new FileRawStorage(join(dir, 'blocks', scope));
+          this.stores.push(store);
+          return store;
+        },
+      },
+      network: {
+        transports: [webSockets(), circuitRelayTransport()] as never,
+        listenAddrs: this.opts.listen,
+        relayAddrs: this.opts.relays,
+        requireRelay: false,
+        // Plain ws://, loopback and LAN addresses are fine to dial: Noise and the pinned peer id decide who answers.
+        connectionGater: { denyDialMultiaddr: () => false },
+      },
+      strandFilter: { mode: 'sAppId', sAppId: SAPP_ID },
+      hibernation: { enabled: false },
+      requireSignedSchemas: false,
+      trustedOwners: { store: await FileTrustedOwnerStore.open(nodeDir, partyId) },
+      bootstrapPeers: { store: await FileBootstrapPeerStore.open(nodeDir, partyId) },
+      enrolledMachines: { store: await FileEnrolledMachineStore.open(nodeDir, partyId) },
+      strandNetworkState: { store: await FileStrandNetworkStateStore.open(nodeDir, partyId) },
+    };
+    const node = new CadreNode(config);
+    await node.start();
+    this.node = node;
+    // Owner genesis on every start, as cadre-core's edge node runs it (idempotent, bounded, fail-soft): the owner
+    // slot's key, made on the first start, becomes the founding owner. An owner can found strands and invite devices.
+    const genesis = await runOwnerGenesis(node, { keyStore: this.keyStore, label: 'bonum-cli' });
+    this.owner = genesis === 'enrolled';
+    if (!this.owner) note(`warning: owner genesis: ${genesis}`);
+  }
+
+  async stop(): Promise<void> {
+    const node = this.node;
+    this.node = null;
+    if (node) await node.stop();
+    await Promise.allSettled(this.stores.splice(0).map((s) => s.close()));
+  }
+
+  /** Found a closed Bonum strand: this party's books. Returns the strand id. */
+  async found(strandId: string): Promise<StrandInstance> {
+    if (!this.owner) throw new CliError(EXIT.error, 'this node is not an owner of its cadre, so it cannot found books');
+    const { instance, strandRow } = await this.running.foundStrand({
+      strandId, type: 'c', memberPrivateKey: await generateStrandMemberKey(), sAppConfig: BONUM_SAPP,
+    });
+    // A closed strand without its membership key could never admit anyone (Sereus Chat checks the same).
+    if (!strandRow.MemberPrivateKey) throw new CliError(EXIT.error, `strand ${strandId} was founded without a membership key`);
+    return instance;
+  }
+
+  /**
+   * The running instance of one of this party's strands. A strand comes back after a restart as an offer from the
+   * control network; attach it with Bonum's app config, then wait until it is writable.
+   */
+  async attach(strandId: string): Promise<StrandInstance> {
+    const node = this.running;
+    const deadline = Date.now() + this.opts.waitMs;
+    let instance = node.getStrands().get(strandId);
+    while (!instance) {
+      const row = node.getDiscoveredStrands().get(strandId);
+      if (row) {
+        instance = await node.addStrand({ strandRow: row, sAppConfig: BONUM_SAPP });
+        break;
+      }
+      if (Date.now() > deadline) {
+        throw new CliError(EXIT.unavailable, `the books' strand ${strandId} was not offered within ${this.opts.waitMs / 1000}s`);
+      }
+      await new Promise((r) => setTimeout(r, 250));
+      instance = node.getStrands().get(strandId);
+    }
+    if (instance.status !== 'active') {
+      instance = await node.whenStrandWritable(strandId, { timeoutMs: Math.max(1000, deadline - Date.now()) });
+    }
+    return instance;
+  }
+}
