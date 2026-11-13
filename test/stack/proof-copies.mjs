@@ -20,7 +20,7 @@ const schema = `table Item (Id text primary key, ${cols.map((c) => `${c} text no
 const dir = mkdtempSync(join(tmpdir(), 'bonum-proof-copies-'));
 const storage = new FileRawStorage(dir);
 const db = new Database();
-const strand = await connectToStrand(db, { strandId: randomUUID(), storage, transactor: 'network', schema });
+const strand = await connectToStrand(db, { strandId: randomUUID(), storage, transactor: process.env.TRANSACTOR ?? 'network', schema });
 for (let c = 0; c < commits; c++) {
   await db.exec('begin');
   for (let i = 0; i < perCommit; i += 200) {

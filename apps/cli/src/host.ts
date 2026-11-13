@@ -62,14 +62,11 @@ export async function openBooks(profile: Profile, opts: OpenOptions = {}): Promi
         },
       });
     } else {
-      if (!json.strandId && !opts.found) throw new CliError(EXIT.error, `profile "${profile.name}" has no books yet (run: bonum found <name>)`);
-      node = new CliNode({
-        dir: profile.dir, partyId: json.partyId!, relays: json.relays ?? [], listen: json.listen ?? [],
-        waitMs: (opts.waitSeconds ?? 30) * 1000,
-      });
+      if (!json.strandId && !opts.found && !json.joined) throw new CliError(EXIT.error, `profile "${profile.name}" has no books yet (run: bonum found <name>)`);
+      node = nodeFor(profile, opts.waitSeconds);
       const started = node;
       await started.start();
-      let strandId = json.strandId;
+      let strandId = json.strandId ?? (json.joined ? await adoptPartyStrand(started, profile) : undefined);
       if (opts.found) {
         strandId = randomUUID();
         await started.found(strandId);
@@ -105,6 +102,33 @@ export async function openBooks(profile: Profile, opts: OpenOptions = {}): Promi
     // Belt and braces: the profile lock should have stopped a second process before the store did.
     if (isLocked(e)) throw new CliError(EXIT.unavailable, `profile "${profile.name}" is in use by another process`);
     throw e;
+  }
+}
+
+/** The profile's cadre node (strand profiles), not yet started. */
+export function nodeFor(profile: Profile, waitSeconds = 30): CliNode {
+  const json = profile.read();
+  return new CliNode({
+    dir: profile.dir, partyId: json.partyId!, relays: json.relays ?? [], listen: json.listen ?? [],
+    waitMs: waitSeconds * 1000, joined: !!json.joined,
+  });
+}
+
+/**
+ * A joined device's books: the party's Bonum strand, once the control network offers it (it arrives with the first
+ * control sync after joining). Recorded in the profile when found.
+ */
+async function adoptPartyStrand(node: CliNode, profile: Profile): Promise<string> {
+  const deadline = Date.now() + node.waitMs;
+  for (;;) {
+    const ids = node.bonumStrandIds();
+    if (ids.length > 1) throw new CliError(EXIT.error, `this party has ${ids.length} Bonum strands; choosing among them arrives with multi-strand support`);
+    if (ids.length === 1) {
+      profile.write({ ...profile.read(), strandId: ids[0], strandName: 'joined' });
+      return ids[0];
+    }
+    if (Date.now() > deadline) throw new CliError(EXIT.unavailable, 'no books offered yet by the cadre (is a member online?)');
+    await new Promise((r) => setTimeout(r, 500));
   }
 }
 

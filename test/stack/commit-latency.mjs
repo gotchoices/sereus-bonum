@@ -12,13 +12,14 @@ import { randomUUID } from 'node:crypto';
 import { Database } from '@quereus/quereus';
 import { connectToStrand } from '@serfab/quereus-plugin-sereus';
 import { FileRawStorage } from '@optimystic/db-p2p-storage-fs';
+import { MemoryRawStorage } from '@optimystic/db-p2p';
 
 const txns = Number(process.argv[2] ?? 40), perTxn = Number(process.argv[3] ?? 50);
 const dir = mkdtempSync(join(tmpdir(), 'bonum-commit-latency-'));
-const storage = new FileRawStorage(dir);
+const storage = process.env.STORAGE === 'memory' ? new MemoryRawStorage() : new FileRawStorage(dir, process.env.CHECKPOINT_MIB ? { checkpointBytes: Number(process.env.CHECKPOINT_MIB) * 1048576 } : {});
 const db = new Database();
 const strand = await connectToStrand(db, {
-  strandId: randomUUID(), storage, transactor: 'network',
+  strandId: randomUUID(), storage, transactor: process.env.TRANSACTOR ?? 'network',
   schema: 'table Item (Id text primary key, Body text not null)',
 });
 const body = 'x'.repeat(200);

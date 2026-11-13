@@ -22,7 +22,7 @@ for (const mib of sizes.length ? sizes : [1, 4, 10]) {
   const storage = new FileRawStorage(dir);
   const db = new Database();
   const strand = await connectToStrand(db, {
-    strandId: randomUUID(), storage, transactor: 'network',
+    strandId: randomUUID(), storage, transactor: process.env.TRANSACTOR ?? 'network',
     schema: 'table Item (Id text primary key, Body text not null)',
   });
   const rows = Math.round((mib * 1024 * 1024) / ROW_BYTES);

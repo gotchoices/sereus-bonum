@@ -3,9 +3,12 @@
 // docs/app-family.md § The host. The node is shaped like a server: it listens when the profile says so and keeps no
 // hibernation, so it can be the always-on member of the cadre (`bonum serve`, J7).
 import { join } from 'node:path';
-import { CadreNode, DEFAULT_IDENTITY_KEY_ID, generateStrandMemberKey, type CadreNodeConfig, type StrandInstance } from '@serfab/cadre-core';
+import {
+  CadreNode, DEFAULT_IDENTITY_KEY_ID, generateStrandMemberKey, decodeCadreInvitation,
+  type CadreNodeConfig, type StrandInstance, type CadreMachine, type CadreOwnerKey,
+} from '@serfab/cadre-core';
 import { FileKeyStore } from '@serfab/cadre-core/key-store-file';
-import { runOwnerGenesis } from '@serfab/cadre-core/edge-node';
+import { runOwnerGenesis, wireJoinedOwnerKey } from '@serfab/cadre-core/edge-node';
 import { FileTrustedOwnerStore } from '@serfab/cadre-core/trusted-owner-store-file';
 import { FileBootstrapPeerStore } from '@serfab/cadre-core/bootstrap-peer-store-file';
 import { FileEnrolledMachineStore } from '@serfab/cadre-core/enrolled-machine-store-file';
@@ -28,6 +31,12 @@ export interface NodeOptions {
   listen: string[];
   /** How long to wait for a strand to be offered and become writable. */
   waitMs: number;
+  /**
+   * This profile joined an existing party (by device invitation) rather than founding one. A joined machine never
+   * runs owner genesis, which would try to seat it as a second founding owner; it only wires an owner key the party
+   * already lists (cadre-core's wireJoinedOwnerKey).
+   */
+  joined: boolean;
 }
 
 export class CliNode {
@@ -40,6 +49,8 @@ export class CliNode {
   private readonly stores: FileRawStorage[] = [];
   private readonly keyStore: FileKeyStore;
   owner = false;
+
+  get waitMs(): number { return this.opts.waitMs; }
 
   constructor(private readonly opts: NodeOptions) {
     this.keyStore = new FileKeyStore(join(opts.dir, 'keys'));
@@ -86,9 +97,14 @@ export class CliNode {
     this.node = node;
     // Owner genesis on every start, as cadre-core's edge node runs it (idempotent, bounded, fail-soft): the owner
     // slot's key, made on the first start, becomes the founding owner. An owner can found strands and invite devices.
-    const genesis = await runOwnerGenesis(node, { keyStore: this.keyStore, label: 'bonum-cli' });
-    this.owner = genesis === 'enrolled';
-    if (!this.owner) note(`warning: owner genesis: ${genesis}`);
+    if (this.opts.joined) {
+      // Not the founder. An owner here only if the party already lists this slot's key (an owner grant, an import).
+      this.owner = (await wireJoinedOwnerKey(node, { keyStore: this.keyStore })) === 'enrolled';
+    } else {
+      const genesis = await runOwnerGenesis(node, { keyStore: this.keyStore, label: 'bonum-cli' });
+      this.owner = genesis === 'enrolled';
+      if (!this.owner) note(`warning: owner genesis: ${genesis}`);
+    }
   }
 
   async stop(): Promise<void> {
@@ -96,6 +112,40 @@ export class CliNode {
     this.node = null;
     if (node) await node.stop();
     await Promise.allSettled(this.stores.splice(0).map((s) => s.close()));
+  }
+
+  /** This node's listening addresses (what an invitation tells another device to dial). */
+  listenAddrs(): string[] {
+    return this.running.getControlNode()?.getMultiaddrs().map((a) => a.toString()) ?? [];
+  }
+
+  /** The cadre's machines (`devices`). */
+  machines(): Promise<CadreMachine[]> {
+    return this.running.listMachines();
+  }
+
+  /** The party's owner keys (`owner-keys`). */
+  ownerKeys(): Promise<CadreOwnerKey[]> {
+    return this.running.listOwnerKeys();
+  }
+
+  /** Mint a device invitation: admits one machine to this cadre, and nothing else. Owner only. */
+  async inviteDevice(opts: { uses?: number; expiresInMs?: number } = {}) {
+    if (!this.owner) throw new CliError(EXIT.error, 'only an owner of the cadre can invite a device');
+    return this.running.createCadreInvitation(opts);
+  }
+
+  /** Join the cadre an invitation names, waiting (up to waitMs) for a member to answer. */
+  async redeem(encoded: string): Promise<void> {
+    const invitation = decodeCadreInvitation(encoded);
+    const abort = AbortSignal.timeout(this.opts.waitMs);
+    await this.running.redeemCadreInvitation(invitation, { waitForMember: true, signal: abort });
+  }
+
+  /** Bonum strands this party has (offered by the control network, or already running). */
+  bonumStrandIds(): string[] {
+    const node = this.running;
+    return [...new Set([...node.getStrands().keys(), ...node.getDiscoveredStrands().keys()])];
   }
 
   /** Found a closed Bonum strand: this party's books. Returns the strand id. */

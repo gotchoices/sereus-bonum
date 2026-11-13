@@ -63,7 +63,7 @@ the books remain on your other devices.
 
 | Command | Does |
 |---|---|
-| `init [--strand]` | Create the profile. `--strand` makes it a Sereus profile: a new party with an owner key, ready to `found` or be invited |
+| `init [--strand \| --join <invitation>]` | Create the profile. `--strand` makes it a Sereus profile: a new party with an owner key, ready to `found` books. `--join` makes this device a member of an existing party's cadre, using a device invitation from one of its devices (which must be online: `bonum serve`). A joined device is not an owner and never founds the party's books; they arrive from the cadre |
 | `status` | Store kind, peer id, connected peers, strands, last sync per book |
 | `entities` | `row  id  name  baseUnit  accounts  transactions  lastEntryDate` |
 | `accounts <entity>` | The chart of accounts with balances |
@@ -141,11 +141,12 @@ snapshot doesn't change.
 | Command | Does |
 |---|---|
 | `found <name>` | Found a strand for these books, seeded with the base catalog. An explicit act, done once |
-| `devices` | Your cadre's machines: `row  peerId  kind  lastSeen  addresses` |
-| `invite-device` | Print a device invitation (text and a terminal QR code) for another of your devices to join your cadre |
-| `owner-keys` | List owner keys; `owner-keys export` / `import` |
+| `devices` | Your cadre's machines: `row  peerId  self  trusted  profile  lastSeen` (`trusted` is blank for this device itself) |
+| `invite-device [--uses <n>] [--hours <h>]` | Print a device invitation (one use, 24 hours by default) for another of your devices to join your cadre. This device must be reachable (`listen` or a relay), and online when it is redeemed |
+| `owner-keys` | List the party's owner keys: `row  key  label  heldHere  trusted`. Later: `export` / `import` |
+| `listen [<multiaddr>… \| none]` | Where this device accepts connections, e.g. `/ip4/0.0.0.0/tcp/4002/ws`. Without one, other devices reach it only through a relay |
 | `relays [add <addr> \| remove <addr>]` | The relays this node uses to be reachable |
-| `serve [--listen <multiaddr>…]` | Run as the always-on member (systemd unit: `bonum service`) |
+| `serve` | Keep this device online for the cadre until interrupted. Later: other commands handed to it while it runs, and a systemd unit (`bonum service`) |
 
 Sharing books with other people (strand invitations, members) arrives with the web app's sharing
 screens. See [domain/interfaces.md](../domain/interfaces.md) § Devices and members.

@@ -15,6 +15,8 @@ export interface ProfileJson {
   strandName?: string;
   relays?: string[];
   listen?: string[];
+  /** Joined an existing party by device invitation (rather than founding one): never runs owner genesis. */
+  joined?: boolean;
 }
 
 export interface BookConfig {
@@ -66,12 +68,12 @@ export class Profile {
     return existsSync(this.profileFile);
   }
 
-  create(store: ProfileJson['store']): void {
+  create(store: ProfileJson['store'], extra: Partial<ProfileJson> = {}): void {
     mkdirSync(this.dir, { recursive: true, mode: 0o700 });
     chmodSync(this.dir, 0o700);
     mkdirSync(this.dataDir, { recursive: true });
     const json: ProfileJson = { store, createdAt: new Date().toISOString() };
-    if (store === 'strand') Object.assign(json, { partyId: randomUUID(), relays: [], listen: [] });
+    if (store === 'strand') Object.assign(json, { partyId: randomUUID(), relays: [], listen: [] }, extra);
     this.write(json);
     if (!existsSync(this.booksFile)) writeFileSync(this.booksFile, BOOKS_TEMPLATE);
   }

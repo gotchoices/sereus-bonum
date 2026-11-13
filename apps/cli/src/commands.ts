@@ -10,9 +10,10 @@ import { all, run } from '@bonum/core/engine';
 import { exportBooks, importNativeBooks, type BonumBooksFile } from '@bonum/core/import';
 import { CliError, EXIT, usage } from './errors.js';
 import { printRows, printKeyValues, note, type OutputOptions } from './output.js';
-import { openBooks, sources, type Books } from './host.js';
+import { openBooks, nodeFor, sources, type Books } from './host.js';
 import type { Profile, BookConfig } from './profile.js';
 import { CliNode } from './node.js';
+import { decodeCadreInvitation } from '@serfab/cadre-core';
 
 export interface Context {
   profile: Profile;
@@ -64,29 +65,125 @@ const decimal = (amount: number, unit: Unit | undefined) => formatForInput(amoun
 // --- Books and status ---------------------------------------------------------------------------------------
 
 const init: Command = async (ctx, args) => {
-  const { values } = parseArgs({ args, options: { strand: { type: 'boolean' } } });
+  const { values } = parseArgs({ args, options: { strand: { type: 'boolean' }, join: { type: 'string' } } });
   if (ctx.profile.exists()) throw new CliError(EXIT.error, `profile "${ctx.profile.name}" already exists at ${ctx.profile.dir}`);
-  if (values.strand) {
-    // A new party: its node identity and owner key are made on the first start (owner genesis).
-    ctx.profile.create('strand');
-    const json = ctx.profile.read();
-    const node = new CliNode({ dir: ctx.profile.dir, partyId: json.partyId!, relays: [], listen: [], waitMs: ctx.waitSeconds * 1000 });
-    const release = ctx.profile.lock();
+  if (values.strand || values.join) {
+    // A new party (identity + owner key on the first start), or this device joining an existing party's cadre.
+    const invitation = values.join ? decodeCadreInvitation(values.join) : undefined;
+    ctx.profile.create('strand', invitation ? { partyId: invitation.partyId, joined: true } : {});
     try {
-      await node.start();
-      printKeyValues([['profile', ctx.profile.name], ['dir', ctx.profile.dir], ['store', 'strand'], ['party', json.partyId],
-        ['peer', node.running.peerId?.toString()], ['owner', node.owner ? 'yes' : 'no']], ctx.out);
-    } finally {
-      await node.stop();
-      release();
+      await withNode(ctx, async (node, json) => {
+        if (values.join) {
+          note('joining the cadre…');
+          await node.redeem(values.join);
+        }
+        printKeyValues([['profile', ctx.profile.name], ['dir', ctx.profile.dir], ['store', 'strand'], ['party', json.partyId],
+          ['peer', node.running.peerId?.toString()], ['joined', json.joined ? 'yes' : 'no'], ['owner', node.owner ? 'yes' : 'no']], ctx.out);
+      });
+    } catch (e) {
+      rmSync(ctx.profile.dir, { recursive: true, force: true }); // a failed join leaves no half-made profile
+      throw e;
     }
-    note('Created. Found your books with: bonum found "<name>"');
+    note(values.join ? 'Joined. Your books arrive from the cadre on the first command that opens them (try: bonum entities)'
+      : 'Created. Found your books with: bonum found "<name>"');
     return EXIT.ok;
   }
   ctx.profile.create('local');
   await withBooks(ctx, async () => undefined); // founds the books: schema + base catalog
   printKeyValues([['profile', ctx.profile.name], ['dir', ctx.profile.dir], ['store', 'local']], ctx.out);
   note(`Created. List your GnuCash files in ${ctx.profile.booksFile}, then run: bonum sync`);
+  return EXIT.ok;
+};
+
+/** Run `fn` with this strand profile's node started (no books opened), then stop it. */
+async function withNode<T>(ctx: Context, fn: (node: CliNode, json: ReturnType<Profile['read']>) => Promise<T>): Promise<T> {
+  const json = ctx.profile.read();
+  if (json.store !== 'strand') throw new CliError(EXIT.error, 'this command is for strand profiles (bonum init --strand)');
+  const release = ctx.profile.lock();
+  const node = nodeFor(ctx.profile, ctx.waitSeconds);
+  try {
+    await node.start();
+    return await fn(node, json);
+  } finally {
+    await node.stop().catch(() => undefined);
+    release();
+  }
+}
+
+// --- Cadre (strand profiles) ------------------------------------------------------------------------------------
+
+const listen: Command = async (ctx, args) => {
+  const json = ctx.profile.read();
+  if (json.store !== 'strand') throw new CliError(EXIT.error, 'listen is for strand profiles');
+  if (args.length) {
+    json.listen = args[0] === 'none' ? [] : args;
+    ctx.profile.write(json);
+  }
+  printRows(['multiaddr'], (json.listen ?? []).map((multiaddr) => ({ multiaddr })), ctx.out);
+  if (!json.listen?.length) note('not listening: other devices can reach this one only through a relay. Set one, e.g.: bonum listen /ip4/0.0.0.0/tcp/4002/ws');
+  return EXIT.ok;
+};
+
+const relays: Command = async (ctx, args) => {
+  const json = ctx.profile.read();
+  if (json.store !== 'strand') throw new CliError(EXIT.error, 'relays is for strand profiles');
+  const [action, addr] = args;
+  const list = new Set(json.relays ?? []);
+  if (action === 'add' && addr) list.add(addr);
+  else if (action === 'remove' && addr) { if (!list.delete(addr)) throw new CliError(EXIT.name, `no relay ${addr}`); }
+  else if (action) throw usage('usage: bonum relays [add <multiaddr> | remove <multiaddr>]');
+  json.relays = [...list];
+  ctx.profile.write(json);
+  printRows(['multiaddr'], json.relays.map((multiaddr) => ({ multiaddr })), ctx.out);
+  return EXIT.ok;
+};
+
+const devices: Command = async (ctx) => {
+  const rows = await withNode(ctx, async (node) => (await node.machines()).map((m, i) => ({
+    // `trusted` is cadre-core's membership check, which is always false for this device itself: blank there, not "no".
+    row: i + 1, peerId: m.peerId, self: m.isSelf ? 'yes' : '', trusted: m.isSelf ? '' : m.trusted ? 'yes' : 'no', profile: m.profile ?? '',
+    lastSeen: m.lastPublishedAt ? new Date(m.lastPublishedAt).toISOString() : '',
+  })));
+  printRows(['row', 'peerId', 'self', 'trusted', 'profile', 'lastSeen'], rows, ctx.out);
+  return EXIT.ok;
+};
+
+const ownerKeys: Command = async (ctx) => {
+  const rows = await withNode(ctx, async (node) => (await node.ownerKeys()).map((k, i) => ({
+    row: i + 1, key: k.key, label: k.label ?? '', heldHere: k.heldHere ? 'yes' : '', trusted: k.trusted ? 'yes' : 'no',
+  })));
+  printRows(['row', 'key', 'label', 'heldHere', 'trusted'], rows, ctx.out);
+  return EXIT.ok;
+};
+
+const inviteDevice: Command = async (ctx, args) => {
+  const { values } = parseArgs({ args, options: { uses: { type: 'string' }, hours: { type: 'string' } } });
+  const uses = values.uses ? Number(values.uses) : undefined;
+  const hours = values.hours ? Number(values.hours) : undefined;
+  if ((uses !== undefined && !(uses >= 1)) || (hours !== undefined && !(hours > 0))) throw usage('--uses and --hours take positive numbers');
+  const result = await withNode(ctx, async (node) => {
+    if (!node.listenAddrs().length && !(ctx.profile.read().relays ?? []).length) {
+      throw new CliError(EXIT.error, 'this device is not reachable (no listen address or relay), so no device could redeem an invitation from it. Set one: bonum listen <multiaddr>');
+    }
+    return node.inviteDevice({ uses, expiresInMs: hours ? hours * 3_600_000 : undefined });
+  });
+  printKeyValues([['invitation', result.encoded], ['reach', JSON.stringify(result.reach)]], ctx.out);
+  note('On the other device: bonum init --join <invitation>  (this device must be running then: bonum serve)');
+  return EXIT.ok;
+};
+
+const serve: Command = async (ctx) => {
+  // The always-on member (J7 grows this: handing other commands to it, a systemd unit). For now: keep the node and its
+  // books up until interrupted, so other devices can join and sync.
+  const books = await openBooks(ctx.profile, { waitSeconds: ctx.waitSeconds });
+  const node = books.node;
+  note(`serving: peer ${node?.running.peerId?.toString() ?? '?'}; listening ${node?.listenAddrs().join(' ') || '(nowhere)'}; Ctrl-C to stop`);
+  await new Promise<void>((resolve) => {
+    process.once('SIGINT', resolve);
+    process.once('SIGTERM', resolve);
+  });
+  note('stopping…');
+  await books.close();
   return EXIT.ok;
 };
 
@@ -368,6 +465,12 @@ const restore: Command = async (ctx, args) => {
 export const COMMANDS: Record<string, { run: Command; help: string }> = {
   init: { run: init, help: 'init [--strand]               create this profile: local books, or a Sereus party' },
   found: { run: found, help: 'found <name>                  found this party\'s books (strand profiles)' },
+  'invite-device': { run: inviteDevice, help: 'invite-device [--uses n] [--hours h]  invite another device into this cadre' },
+  devices: { run: devices, help: 'devices                       the machines of this cadre' },
+  'owner-keys': { run: ownerKeys, help: 'owner-keys                    the party\'s owner keys' },
+  listen: { run: listen, help: 'listen [<multiaddr>… | none]  where this device accepts connections' },
+  relays: { run: relays, help: 'relays [add|remove <addr>]    relays this device uses to be reachable' },
+  serve: { run: serve, help: 'serve                         keep this device online for the cadre (Ctrl-C stops)' },
   status: { run: status, help: 'status                        profile, books, last sync' },
   entities: { run: entitiesCmd, help: 'entities                      list entities' },
   accounts: { run: accountsCmd, help: 'accounts <entity>             chart of accounts with balances' },

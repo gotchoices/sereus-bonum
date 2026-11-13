@@ -659,10 +659,20 @@ Specs: [cli/commands.md](../design/specs/cli/commands.md), [domain/interfaces.md
       **7 GB after 10 of 15 commits** (projected ~19 GB; LevelDB: 37 MB for two books). Cause: every block a
       commit touches stores a full copy of the commit's proof (S9). Stopped there. The real books stay on local
       stores until upstream addresses S9; strand work continues on small fixtures.
-    - **Repros** (bare stack, `test/stack/`): `large-transaction.mjs` (S7), `commit-latency.mjs` (S8),
-      `proof-copies.mjs` (S9). **Drafted upstream issues** (await approval): `tmp/optimystic-issue-large-transaction.md`,
-      `-solo-commit-stalls.md`, `-proof-copies.md`.
-  - ⬜ **J5b:** `devices`, `invite-device`, `owner-keys`, `relays`; the engine routes entities across strands. Then J6.
+    - **Repros** (bare stack, `test/stack/`, re-verified from fresh installs on optimystic 1.27.0):
+      `large-transaction.mjs` + `block-sizes.mjs` (S7), `commit-latency.mjs` (S8), `proof-copies.mjs` (S9).
+      **Filed 2026-11-13:** [optimystic#60](https://github.com/gotchoices/Optimystic/issues/60) (S9, proof copies:
+      the blocker for real books), [#61](https://github.com/gotchoices/Optimystic/issues/61) (S7),
+      [#62](https://github.com/gotchoices/Optimystic/issues/62) (S8, checkpoint stall). Watch them.
+  - ✅ **J5b: a second device joins the cadre (2026-11-13).** `bonum init --join <invitation>` (decodes the party,
+    redeems with `waitForMember`; a joined profile never runs owner genesis, only `wireJoinedOwnerKey`).
+    `invite-device` (`createCadreInvitation`), `devices` (`listMachines`), `owner-keys` (`listOwnerKeys`), `listen`,
+    `relays`, and a minimal `serve`. A joined device adopts the party's Bonum strand when the control network offers
+    it. **Verified with two CLI profiles on one machine:** A founds, syncs and serves; B joins (~26 s) and reads A's
+    books by replication (entities and balance sheet); B writes a new entity while A serves; A, restarted alone, has
+    it. Opt-in test: `BONUM_STRAND_TEST=1 yarn workspace bonum-cli test` (`apps/cli/src/strand.test.ts`, ~1 min).
+  - ⬜ **Deferred:** the engine routing entities across *several* strands. A party has one Bonum strand until sharing
+    (J8), so it lands with J8. Also: `owner-keys export`/`import`, and commands handed to a running `serve` (J7).
   - ⚠️ **Open: the regression tripwire test fails on this machine since 2026-11-13 (not a code regression).** The
     page's Vite client socket closes during the long books-wide seed (~35 s on the main thread), and Vite's client
     then reloads the page ("Execution context was destroyed"). The dev server shows no close or restart, and the app

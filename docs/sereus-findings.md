@@ -46,7 +46,7 @@ ad-hoc quoomb use only.
 `composeStrand` passes no private key to `createLibp2pNode`. That is harmless for a scratch session.
 It matters if quoomb were used as a long-lived strand peer.
 
-### S6 — Materialized views can't be stored on Optimystic tables  🔎
+### S6 — Materialized views can't be stored on Optimystic tables  🔎 (related upstream: [optimystic#58](https://github.com/gotchoices/Optimystic/issues/58), open: an MV over an Optimystic table is maintained only for local writes)
 `optimystic-module` has no `getBackingHost`, so an MV over strand tables falls back to memory and is
 rebuilt each session. Unverified: whether a memory MV picks up writes that arrive from other members.
 Bonum's balance sheet on p2p already falls back to its brute-force path (the p2p smoke logs it).
@@ -54,7 +54,7 @@ Directly relevant to report speed on the strand.
 
 ## Reproduced / filed
 
-### S7 — A transaction over 7.5 MiB fails late, and sometimes with the wrong error  🧪
+### S7 — A transaction over 7.5 MiB fails late, and sometimes with the wrong error  📮 [optimystic#61](https://github.com/gotchoices/Optimystic/issues/61)
 **Seen:** `bonum sync` mirroring Kyle.gnucash (18,414 txns, ~56k rows, one SQL transaction) into a solo strand ran
 for 4 min 23 s of CPU, peaked at 3.3 GB RSS, then failed with `BlockTooLargeError` (a 9.2 MB block).
 **The contract (fine):** Optimystic caps a transaction's pend, and any block, at 7.5 MiB (`MAX_TRANSACTION_BYTES`,
@@ -78,7 +78,12 @@ an early size check while staging; document the ~2.2× encoding factor.
 **Meanwhile:** the engine splits bulk writes on strand stores into commits of whole transactions (each with all its
 entries, so every commit leaves the books balanced).
 
-### S8 — Solo strand: commits stall for seconds, idle, at data growth points  🧪
+### S8 — FileRawStorage: the commit that crosses `checkpointBytes` waits for the whole checkpoint  📮 [optimystic#62](https://github.com/gotchoices/Optimystic/issues/62)
+**Diagnosed (2026-11-13, optimystic 1.27.0):** the stall follows the write log's checkpoint. There's none on
+`MemoryRawStorage`, and it is the same with `transactor: 'local'`. It moves with `checkpointBytes` (16 MiB default →
+every ~38 commits; 4 MiB → shorter and ~4× as often; 64 MiB → none within 120 commits, but commits slow to 1–1.7 s as
+the log grows). Follow-on to optimystic#37. The first measurements are kept below.
+
 **Repro:** `node test/stack/commit-latency.mjs 60 50` (same bare setup; sequential transactions of 50 rows × ~230 bytes).
 Median commit 140–330 ms, flat as the table grows, but individual commits take **4–9 s with almost no CPU** (an
 8.7 s commit used 55 ms of CPU), so the commit is waiting, not working:
@@ -96,7 +101,7 @@ Commits 2–4 of some runs also wait ~2 s each.
 **Ask:** what does a solo node's commit wait for there? A single-member cohort should commit without a network wait.
 **Meanwhile:** nothing to do in Bonum. It adds seconds to large syncs.
 
-### S9 — Every block a commit touches stores its own full copy of the commit's proof  🧪
+### S9 — Every block a commit touches stores its own full copy of the commit's proof  📮 [optimystic#60](https://github.com/gotchoices/Optimystic/issues/60)
 **Seen:** mirroring Kyle.gnucash into a solo strand in batched commits (~1 MiB of rows each; 18,414 txns / 38,310
 entries; Bonum's tables carry 16 secondary indexes). Stopped after 10 of 15 commits at **7.0 GB** on disk, growing
 faster with each commit (0.8 → 1.9 GB per commit). The same book in the LevelDB store, with a second 11k-txn book,
@@ -121,4 +126,4 @@ grows commit by commit (12 → 43 KB) at a constant 500 rows.
 Also ask whether replication sends one copy per block too (network amplification on top of storage).
 **Meanwhile:** smaller commits cut it roughly in proportion, but don't fix it. The real books stay on local stores;
 strand work continues on the small fixtures.
-**Draft:** `tmp/optimystic-issue-proof-copies.md`.
+**Scaling (1.27.0):** proofs ÷ block data = 1.4× with 1 index, 5.7× with 4, 11.7× with 8. Written by the generic `db-p2p` storage layer (`BlockStorage.saveBlockProof` → `KvRawStorage.putProof`), so every driver is affected, IndexedDB included.
