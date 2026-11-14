@@ -76,7 +76,12 @@ Empty state is impossible: this device is always listed.
 
 ## Owner Keys
 
-The cadre's owner keys: label, whether this device holds it. Export and import of a key (for recovery) come later.
+The cadre's owner keys: label, whether this device holds it.
+
+- **Export** (when this device holds a key): the key as text, locked with a passphrase when one is given, with a
+  warning that anyone holding it can act as the cadre's owner.
+- **Import** (when it doesn't): paste a key exported from another device, plus its passphrase. This device becomes
+  an owner once the cadre lists that key.
 
 ---
 

@@ -18,7 +18,15 @@
   let joinError = $state<string | null>(null);
   let invitation = $state<{ encoded: string; reach: string } | null>(null);
   let relayInput = $state('');
+  let invitationQr = $state<string | null>(null);
+  let joinAbort: AbortController | null = null;
+  let exported = $state<string | null>(null);
+  let exportPassphrase = $state('');
+  let importText = $state('');
+  let importPassphrase = $state('');
 
+  // A browser can't listen: another member, or a relay, has to be reachable for an invitation to be redeemable.
+  const reachable = $derived(machines.length > 1 || device.relays.length > 0);
   const short = (id?: string) => (id ? `${id.slice(0, 8)}…${id.slice(-6)}` : '—');
   const ago = (ms: number | null) => {
     if (!ms) return '—';
@@ -84,17 +92,30 @@
     if (!cadre || !invitationText.trim()) return;
     joinError = null;
     busy = 'Contacting your device…';
+    joinAbort = new AbortController();
+    const signal = AbortSignal.any([joinAbort.signal, AbortSignal.timeout(120_000)]);
     try {
-      await cadre.joinCadre(invitationText, AbortSignal.timeout(120_000));
+      await cadre.joinCadre(invitationText, signal, (p) => {
+        if (p.state === 'redeeming') busy = p.pass === 1 ? 'Contacting your device…' : `Contacting your device… (attempt ${p.pass})`;
+        else if (p.state === 'waiting') {
+          const why = p.reason === 'no-member-answered' ? "Your device isn't answering" : 'Your device is busy';
+          busy = `${why}; trying again at ${new Date(p.retryAtMs).toLocaleTimeString()}. Is it online (bonum serve)?`;
+        }
+      });
       busy = 'Receiving your books…';
       await initializeAppData();
       notifySuccess('This browser joined your cadre.');
       goto('/');
     } catch (e) {
-      joinError = explainJoinError(e);
+      joinError = joinAbort?.signal.aborted ? 'Stopped. Try again when your device is online.' : explainJoinError(e);
     } finally {
       busy = null;
+      joinAbort = null;
     }
+  }
+
+  function stopJoining() {
+    joinAbort?.abort();
   }
 
   async function inviteDevice() {
@@ -102,6 +123,9 @@
     try {
       const result = await cadre.inviteDevice();
       invitation = { encoded: result.encoded, reach: typeof result.reach === 'string' ? result.reach : JSON.stringify(result.reach) };
+      // A QR code for a phone's camera; an invitation too long for one is shown as text only.
+      const QRCode = (await import('qrcode')).default;
+      invitationQr = await QRCode.toDataURL(result.encoded, { errorCorrectionLevel: 'L', margin: 1, width: 280 }).catch(() => null);
     } catch (e) {
       notifyError(e, 'Could not create an invitation');
     }
@@ -135,6 +159,27 @@
     }
   }
 
+  async function exportOwnerKey() {
+    if (!cadre) return;
+    try {
+      exported = (await cadre.exportOwnerKey(exportPassphrase || undefined)).exportText;
+    } catch (e) {
+      notifyError(e, 'Could not export the owner key');
+    }
+  }
+
+  async function importOwnerKey() {
+    if (!cadre || !importText.trim()) return;
+    try {
+      const result = await cadre.importOwnerKey(importText, importPassphrase);
+      notifySuccess(result.wired ? 'Owner key imported: this browser is now an owner.' : 'Owner key stored; it takes effect once your cadre lists it as an owner.');
+      importText = ''; importPassphrase = '';
+      await refreshLists();
+    } catch (e) {
+      notifyError(e, 'Could not import the owner key');
+    }
+  }
+
   const copy = (text: string) => navigator.clipboard.writeText(text).then(() => notifySuccess('Copied'));
 </script>
 
@@ -164,7 +209,7 @@
     </section>
 
     {#if busy}
-      <div class="busy" role="status">{busy}</div>
+      <div class="busy" role="status">{busy}{#if joinAbort} <button class="btn-link" onclick={stopJoining}>Stop trying</button>{/if}</div>
     {/if}
 
     {#if device.status === 'not-set-up'}
@@ -173,7 +218,7 @@
           <h2>Start new books here</h2>
           <p class="note">Creates a new cadre with this browser as its owner, and new books in it. This browser is then
             the only copy; adding an always-on device later keeps them safe.</p>
-          <button class="btn-primary" onclick={startNewBooks} disabled={!!busy}>Start new books</button>
+          <button class="btn btn-primary" onclick={startNewBooks} disabled={!!busy}>Start new books</button>
         </div>
         <div class="choice">
           <h2>Join my cadre</h2>
@@ -181,7 +226,7 @@
             <code>bonum invite-device</code> on your always-on machine.</p>
           <textarea bind:value={invitationText} rows="4" placeholder="sereus-invite:1.…" data-testid="invitation"></textarea>
           {#if joinError}<p class="error" role="alert">{joinError}</p>{/if}
-          <button class="btn-primary" onclick={joinMyCadre} disabled={!!busy || !invitationText.trim()}>Join</button>
+          <button class="btn btn-primary" onclick={joinMyCadre} disabled={!!busy || !invitationText.trim()}>Join</button>
         </div>
       </section>
     {:else}
@@ -199,12 +244,17 @@
             {/each}
           </tbody>
         </table>
-        {#if device.owner}
+        {#if device.owner && !reachable}
+          <p class="note invite-note">To add a device, invite it from your always-on device (<code>bonum invite-device</code>):
+            a browser can't accept connections, and no other device of your cadre is reachable yet. Adding a relay below
+            also makes this browser reachable.</p>
+        {:else if device.owner}
           <div class="invite">
-            <button class="btn-secondary" onclick={inviteDevice}>Invite a device</button>
+            <button class="btn btn-secondary" onclick={inviteDevice}>Invite a device</button>
             {#if invitation}
               <p class="note">One device, within 24 hours. This browser can't accept connections itself
                 {invitation.reach === 'issuer-only' ? 'and no other device of your cadre is reachable, so this invitation will only work from a device that can reach this browser. Prefer inviting from your always-on device.' : '.'}</p>
+              {#if invitationQr}<img class="qr" src={invitationQr} alt="Device invitation as a QR code" />{/if}
               <div class="invitation"><code>{invitation.encoded}</code><button class="btn-link" onclick={() => copy(invitation!.encoded)}>Copy</button></div>
             {/if}
           </div>
@@ -221,7 +271,26 @@
             {/each}
           </tbody>
         </table>
-        <p class="note">Export and import for recovery come later.</p>
+        {#if ownerKeys.some((k) => k.heldHere)}
+          <div class="key-form">
+            <h3>Export this browser's owner key</h3>
+            <p class="note">For recovery, or to make another device an owner. Anyone holding this text can act as the owner
+              of your cadre: lock it with a passphrase, and keep it somewhere safe.</p>
+            <input type="password" bind:value={exportPassphrase} placeholder="Passphrase (recommended)" autocomplete="new-password" />
+            <button class="btn btn-secondary" onclick={exportOwnerKey}>Export</button>
+            {#if exported}
+              <div class="invitation"><code>{exported}</code><button class="btn-link" onclick={() => copy(exported!)}>Copy</button></div>
+            {/if}
+          </div>
+        {:else}
+          <div class="key-form">
+            <h3>Import an owner key</h3>
+            <p class="note">Paste an owner key exported from another of your devices to make this browser an owner too.</p>
+            <textarea bind:value={importText} rows="3" placeholder="Exported owner key text"></textarea>
+            <input type="password" bind:value={importPassphrase} placeholder="Passphrase, if it was locked" autocomplete="off" />
+            <button class="btn btn-secondary" onclick={importOwnerKey} disabled={!importText.trim()}>Import</button>
+          </div>
+        {/if}
       </section>
 
       <section class="card">
@@ -233,13 +302,13 @@
         {/each}
         <div class="relay-add">
           <input bind:value={relayInput} placeholder="/dns4/relay.example/tcp/443/wss/p2p/…" />
-          <button class="btn-secondary" onclick={() => setRelays([...device.relays, relayInput.trim()])} disabled={!relayInput.trim() || !!busy}>Add</button>
+          <button class="btn btn-secondary" onclick={() => setRelays([...device.relays, relayInput.trim()])} disabled={!relayInput.trim() || !!busy}>Add</button>
         </div>
       </section>
       <section class="card leave">
         <h2>Leave this device</h2>
         <p class="note">Deletes this browser's books, identity and keys. Your cadre and its other devices keep everything.</p>
-        <button class="btn-danger" onclick={leaveThisDevice} disabled={!!busy}>Remove this browser's copy</button>
+        <button class="btn btn-danger" onclick={leaveThisDevice} disabled={!!busy}>Remove this browser's copy</button>
       </section>
     {/if}
   {/if}
@@ -266,11 +335,17 @@
   table { width: 100%; border-collapse: collapse; font-size: 0.875rem; }
   th, td { text-align: left; padding: var(--space-xs) var(--space-sm); border-bottom: 1px solid var(--border-color); }
   .invite { margin-top: var(--space-md); display: flex; flex-direction: column; gap: var(--space-sm); }
+  .invite > button, .choice > button { align-self: flex-start; }
+  .invite-note { margin-top: var(--space-md); }
   .invitation { display: flex; gap: var(--space-sm); align-items: flex-start; }
   .invitation code { word-break: break-all; font-size: 0.75rem; }
   .relay, .relay-add { display: flex; gap: var(--space-sm); align-items: center; margin-bottom: var(--space-sm); }
   .btn-link { background: none; border: none; color: var(--accent-color); cursor: pointer; font-size: 0.8125rem; padding: 0; }
+  .qr { width: 220px; height: 220px; image-rendering: pixelated; border: 1px solid var(--border-color); }
+  .key-form { display: flex; flex-direction: column; gap: var(--space-sm); margin-top: var(--space-md); }
+  .key-form h3 { margin: 0; font-size: 1rem; }
+  .key-form button { align-self: flex-start; }
   .leave { border-color: rgba(239, 68, 68, 0.4); }
-  .btn-danger { background: rgb(220, 38, 38); color: white; border: none; padding: var(--space-sm) var(--space-md); border-radius: var(--radius-sm); cursor: pointer; }
+  .btn-danger { background: rgb(220, 38, 38); color: white; }
   @media (max-width: 640px) { .choices { grid-template-columns: 1fr; } }
 </style>

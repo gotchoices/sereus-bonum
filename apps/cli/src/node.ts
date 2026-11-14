@@ -4,7 +4,7 @@
 // hibernation, so it can be the always-on member of the cadre (`bonum serve`, J7).
 import { join } from 'node:path';
 import {
-  CadreNode, DEFAULT_IDENTITY_KEY_ID, generateStrandMemberKey, decodeCadreInvitation,
+  CadreNode, DEFAULT_IDENTITY_KEY_ID, generateStrandMemberKey, decodeCadreInvitation, exportOwnerKey, importOwnerKeyInto,
   type CadreNodeConfig, type StrandInstance, type CadreMachine, type CadreOwnerKey,
 } from '@serfab/cadre-core';
 import { FileKeyStore } from '@serfab/cadre-core/key-store-file';
@@ -132,6 +132,18 @@ export class CliNode {
   /** The party's owner keys (`owner-keys`). */
   ownerKeys(): Promise<CadreOwnerKey[]> {
     return this.running.listOwnerKeys();
+  }
+
+  /** This device's owner key as export text (locked with `passphrase` when given). Throws when it holds none. */
+  exportOwnerKey(passphrase?: string) {
+    return exportOwnerKey(this.keyStore, passphrase ? { passphrase } : {});
+  }
+
+  /** Import owner-key text into this device's owner slot; wired at once when the party lists it as an owner. */
+  async importOwnerKey(text: string, passphrase?: string) {
+    const result = await importOwnerKeyInto(this.keyStore, this.node, text.trim(), passphrase);
+    if (result.wired) this.owner = true;
+    return result;
   }
 
   /** Mint a device invitation: admits one machine to this cadre, and nothing else. Owner only. */

@@ -148,7 +148,24 @@ const devices: Command = async (ctx) => {
   return EXIT.ok;
 };
 
-const ownerKeys: Command = async (ctx) => {
+const ownerKeys: Command = async (ctx, args) => {
+  const [action, ...rest] = args;
+  if (action === 'export' || action === 'import') {
+    const { values, positionals } = parseArgs({ args: rest, allowPositionals: true, options: { passphrase: { type: 'string' } } });
+    if (action === 'export') {
+      const exported = await withNode(ctx, (node) => node.exportOwnerKey(values.passphrase));
+      printKeyValues([['publicKey', exported.publicKey], ['ownerKey', exported.exportText]], ctx.out);
+      note(values.passphrase ? 'Locked with your passphrase.' : 'Not locked: anyone holding this text can act as an owner of your cadre. Consider --passphrase.');
+      return EXIT.ok;
+    }
+    const [text] = positionals;
+    if (!text) throw usage('usage: bonum owner-keys import <text> [--passphrase <p>]');
+    const result = await withNode(ctx, (node) => node.importOwnerKey(text, values.passphrase));
+    printKeyValues([['publicKey', result.publicKey], ['wired', result.wired ? 'yes' : 'no']], ctx.out);
+    if (!result.wired) note('Stored; it takes effect once your cadre lists it as an owner.');
+    return EXIT.ok;
+  }
+  if (action) throw usage('usage: bonum owner-keys [export [--passphrase <p>] | import <text> [--passphrase <p>]]');
   const rows = await withNode(ctx, async (node) => (await node.ownerKeys()).map((k, i) => ({
     row: i + 1, key: k.key, label: k.label ?? '', heldHere: k.heldHere ? 'yes' : '', trusted: k.trusted ? 'yes' : 'no',
   })));
@@ -467,7 +484,7 @@ export const COMMANDS: Record<string, { run: Command; help: string }> = {
   found: { run: found, help: 'found <name>                  found this party\'s books (strand profiles)' },
   'invite-device': { run: inviteDevice, help: 'invite-device [--uses n] [--hours h]  invite another device into this cadre' },
   devices: { run: devices, help: 'devices                       the machines of this cadre' },
-  'owner-keys': { run: ownerKeys, help: 'owner-keys                    the party\'s owner keys' },
+  'owner-keys': { run: ownerKeys, help: 'owner-keys [export|import]    the party\'s owner keys; export or import this device\'s' },
   listen: { run: listen, help: 'listen [<multiaddr>… | none]  where this device accepts connections' },
   relays: { run: relays, help: 'relays [add|remove <addr>]    relays this device uses to be reachable' },
   serve: { run: serve, help: 'serve                         keep this device online for the cadre (Ctrl-C stops)' },

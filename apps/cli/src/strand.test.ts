@@ -33,12 +33,16 @@ describe.skipIf(!process.env.BONUM_STRAND_TEST)('two devices of one cadre (built
     rmSync(home, { recursive: true, force: true });
   });
 
-  it('founds books on A, joins B by invitation, and replicates both ways', async () => {
+  it('founds books on A, joins B by invitation, replicates both ways, and hands B the owner key', async () => {
     expect(bonum('a', 'init', '--strand').code).toBe(0);
     expect(bonum('a', 'listen', `/ip4/127.0.0.1/tcp/${await freePort()}/ws`).code).toBe(0);
     expect(bonum('a', 'found', 'Shared books').code).toBe(0);
     writeFileSync(join(home, 'a', 'books.yaml'), `books:\n  - file: ${join(home, 'sample.gnucash')}\n    entity: From A\n`);
     expect(bonum('a', 'sync').code).toBe(0);
+
+    const exported = bonum('a', 'owner-keys', 'export', '--passphrase', 'correct horse');
+    expect(exported.code).toBe(0);
+    const ownerKey = exported.out.split('\n').find((l) => l.startsWith('ownerKey\t'))!.split('\t')[1];
 
     const invite = bonum('a', 'invite-device');
     expect(invite.code).toBe(0);
@@ -52,6 +56,12 @@ describe.skipIf(!process.env.BONUM_STRAND_TEST)('two devices of one cadre (built
 
     expect(bonum('b', 'init', '--join', invitation).code).toBe(0);
     expect(names(bonum('b', '--json', 'entities').out)).toEqual(['From A']);
+
+    // A member becomes an owner by importing the owner key A exported (locked with a passphrase).
+    expect(bonum('b', 'owner-keys', 'import', ownerKey, '--passphrase', 'wrong').code).not.toBe(0);
+    const imported = bonum('b', 'owner-keys', 'import', ownerKey, '--passphrase', 'correct horse');
+    expect(imported.out).toMatch(/wired\tyes/);
+    expect(bonum('b', '--json', 'owner-keys').out).toMatch(/"heldHere":"yes"/);
     expect(bonum('b', 'import', join(home, 'sample.gnucash'), '--entity', 'From B').code).toBe(0);
 
     const stopped = new Promise((resolve) => serving!.once('exit', resolve));

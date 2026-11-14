@@ -711,8 +711,17 @@ Specs: [cli/commands.md](../design/specs/cli/commands.md), [domain/interfaces.md
     - **Verified:** `scripts/cadre-join-smoke.mjs` act 1 (join, My Devices, replication both ways) and act 2 (leave →
       spent invitation → device offline → re-join with both entities back); the CLI two-device test; the p2p smoke;
       check, unit, build, e2e.
-    - ⬜ Still to do: a QR code for invitations; owner-key export/import; a shorter or progressive "can't reach your
-      device" (today it appears after 120 s).
+    - ✅ **Invitations as QR codes** (`qrcode`). A lone browser owner, with no other reachable device or relay, is told
+      to invite from its always-on device, instead of hitting cadre-core's "no address a device could dial" error.
+    - ✅ **Owner-key export/import** in the browser (edge node) and the CLI (`owner-keys export [--passphrase]` /
+      `import <text>`). Verified: CLI A → CLI B (wrong passphrase refused; right one wires B as owner;
+      `strand.test.ts`) and CLI → browser (the joined browser becomes an owner and invites with a QR;
+      `cadre-join-smoke.mjs`).
+    - ✅ **Join progress:** each attempt and pause is shown ("your device isn't answering; trying again at …"), with a
+      Stop button.
+    - ✅ **Fixed: the device panel could stick at "Starting… / Member" after a reload** (overlapping state refreshes;
+      now latest-wins). A browser's owner key is labelled "Bonum in a browser" (cadre-core's default is "phone").
+    - Screen checked by screenshot (not set up; owner after reload).
 - ⬜ **J7 Always-on + automation.** `bonum serve` (systemd unit), cron recipes for `sync` and
   `backup`.
 - ✅ **Mirror sync (2026-11-12; decided 2026-11-11: mirror the source exactly, deleting orphans).** Spec:

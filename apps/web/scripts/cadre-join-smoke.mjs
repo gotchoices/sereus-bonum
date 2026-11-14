@@ -36,6 +36,7 @@ try {
   writeFileSync(join(home, 'cli', 'books.yaml'), `books:\n  - file: ${join(home, 'sample.gnucash')}\n    entity: From CLI\n`);
   bonum('sync');
   const invitation = bonum('invite-device').split('\n').find((l) => l.startsWith('invitation\t')).split('\t')[1];
+  const ownerKey = bonum('owner-keys', 'export', '--passphrase', 'smoke pass').split('\n').find((l) => l.startsWith('ownerKey\t')).split('\t')[1];
   say('CLI: books founded, synced, invitation minted');
 
   serve = spawn(process.execPath, [BIN, '-p', 'cli', 'serve'], { env });
@@ -74,6 +75,15 @@ try {
   const rows = await page.locator('table').first().locator('tbody tr').allTextContents();
   say('My devices:', JSON.stringify(rows.map((r) => r.replace(/\s+/g, ' ').trim())));
   if (!rows.some((r) => /Always-on/.test(r)) || !rows.some((r) => /this browser/.test(r))) throw new Error('My devices should list this browser and the always-on CLI');
+
+  // The joined browser is a member; importing the CLI's owner key makes it an owner, which can invite devices.
+  await page.fill('textarea[placeholder="Exported owner key text"]', ownerKey);
+  await page.fill('input[placeholder="Passphrase, if it was locked"]', 'smoke pass');
+  await page.click('button:has-text("Import")');
+  await withT(page.waitForSelector('button:has-text("Invite a device")', { timeout: 60_000 }), 65_000, 'owner after import');
+  await page.click('button:has-text("Invite a device")');
+  await withT(page.waitForSelector('img.qr', { timeout: 30_000 }), 35_000, 'invitation QR');
+  say('browser: imported the owner key; invited a device (QR shown)');
   await page.goto(`http://localhost:${port}/`, { waitUntil: 'networkidle' });
 
   await withT(page.evaluate(async () => (await window.__bonum.getDataService()).createEntity({ name: 'From browser', baseUnit: 'USD' })), 120_000, 'browser write');

@@ -7,7 +7,7 @@
 //                   (for example `bonum invite-device`), and receives the party's books from the cadre.
 // The edge node keeps the start (party, relays, how it began) and restarts it on later loads.
 import { decodeCadreInvitation, generateStrandMemberKey, type CadreMachine, type CadreOwnerKey, type CadreNode, type StrandInstance } from '@serfab/cadre-core';
-import { attachStrandWhenWritable, type EdgeNodeStatus } from '@serfab/cadre-core/edge-node';
+import { attachStrandWhenWritable, type EdgeNodeStatus, type EdgeJoinProgress } from '@serfab/cadre-core/edge-node';
 import type { Database } from '@quereus/quereus';
 import { writable, type Readable } from 'svelte/store';
 import { SAPP_ID, SAPP_VERSION, appSchemaDDL } from '@bonum/core';
@@ -48,6 +48,8 @@ class WebCadreService {
   /** True only in the session that founded the books: the engine seeds the base catalog then, and never on a joiner. */
   foundedThisSession = false;
   private leaving = false;
+  /** Each publish reads state asynchronously; only the latest may land, or an older "starting" overwrites "running". */
+  private publishSeq = 0;
 
   constructor() {
     this.edge.onStatus(() => void this.publish());
@@ -79,7 +81,9 @@ class WebCadreService {
   /** Found a new party with this browser as its owner, and new books in it. */
   async foundBooks(relayAddrs: string[] = []): Promise<void> {
     if (await this.isSetUp()) throw new Error('This browser is already set up.');
-    const node = await this.edge.start({ partyId: crypto.randomUUID(), bootstrapAddrs: [], relayAddrs, origin: 'founded' });
+    const node = await this.edge.start({
+      partyId: crypto.randomUUID(), bootstrapAddrs: [], relayAddrs, origin: 'founded', ownerKeyLabel: 'Bonum in a browser',
+    });
     if (this.edge.status.state !== 'running' || this.edge.status.owner !== 'enrolled') {
       throw new Error('This browser could not become the owner of its new cadre.');
     }
@@ -95,10 +99,10 @@ class WebCadreService {
     await this.publish();
   }
 
-  /** Join the user's cadre with a device invitation (pasted text). */
-  async joinCadre(invitationText: string, signal?: AbortSignal): Promise<void> {
+  /** Join the user's cadre with a device invitation (pasted text). `onProgress` hears each attempt and pause. */
+  async joinCadre(invitationText: string, signal?: AbortSignal, onProgress?: (p: EdgeJoinProgress) => void): Promise<void> {
     const invitation = decodeCadreInvitation(invitationText.trim());
-    await this.edge.joinCadre(invitation, { signal });
+    await this.edge.joinCadre(invitation, { signal, onProgress });
     log.data.info(`[Cadre] joined party ${invitation.partyId}`);
     await this.publish();
   }
@@ -166,6 +170,18 @@ class WebCadreService {
     return this.edge.listOwnerKeys();
   }
 
+  /** This browser's owner key as text (optionally locked with a passphrase), for recovery or another device. */
+  exportOwnerKey(passphrase?: string) {
+    return this.edge.exportOwnerKey(passphrase ? { passphrase } : {});
+  }
+
+  /** Bring an owner key into this browser (exported from another device of the cadre). */
+  async importOwnerKey(text: string, passphrase?: string) {
+    const result = await this.edge.importOwnerKey(text.trim(), passphrase || undefined);
+    await this.publish();
+    return result;
+  }
+
   /** A device invitation (owners only). */
   inviteDevice() {
     return this.running().createCadreInvitation();
@@ -188,15 +204,19 @@ class WebCadreService {
 
   private async publish(): Promise<void> {
     if (this.leaving) return; // reading the state reopens the databases a leave is deleting
-    const status = this.edge.status;
+    const seq = ++this.publishSeq;
     const options = this.edge.options ?? (await this.edge.loadSavedStart().catch(() => undefined))?.options;
+    const peerId = await this.edge.identityPeerId().catch(() => undefined);
+    const booksStrandId = options ? await this.recordedBooks().catch(() => undefined) : undefined;
+    if (seq !== this.publishSeq) return; // a newer publish started meanwhile
+    const status = this.edge.status; // read after the awaits: the status as it is now
     this.state.set({
       status: !options && status.state === 'stopped' ? 'not-set-up' : status.state,
-      peerId: await this.edge.identityPeerId().catch(() => undefined),
+      peerId,
       partyId: options?.partyId,
       owner: status.state === 'running' && status.owner === 'enrolled',
       origin: options?.origin,
-      booksStrandId: options ? await this.recordedBooks().catch(() => undefined) : undefined,
+      booksStrandId,
       relays: options?.relayAddrs ?? [],
       error: status.state === 'failed' ? String((status as { error?: unknown }).error ?? 'failed') : undefined,
     });
