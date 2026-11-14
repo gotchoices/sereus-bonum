@@ -69,6 +69,13 @@ try {
   say('browser sees entities:', JSON.stringify(seen));
   if (!seen.includes('From CLI')) throw new Error('the browser did not receive the CLI\'s books');
 
+  await page.goto(`http://localhost:${port}/sereus`, { waitUntil: 'networkidle' });
+  await withT(page.waitForFunction(() => document.querySelectorAll('tbody tr').length >= 2, null, { timeout: 60_000 }), 65_000, 'my devices');
+  const rows = await page.locator('table').first().locator('tbody tr').allTextContents();
+  say('My devices:', JSON.stringify(rows.map((r) => r.replace(/\s+/g, ' ').trim())));
+  if (!rows.some((r) => /Always-on/.test(r)) || !rows.some((r) => /this browser/.test(r))) throw new Error('My devices should list this browser and the always-on CLI');
+  await page.goto(`http://localhost:${port}/`, { waitUntil: 'networkidle' });
+
   await withT(page.evaluate(async () => (await window.__bonum.getDataService()).createEntity({ name: 'From browser', baseUnit: 'USD' })), 120_000, 'browser write');
   say('browser: wrote an entity');
   await new Promise((r) => setTimeout(r, 5000)); // let the commit reach the CLI's node
@@ -80,7 +87,49 @@ try {
   const cliNames = bonum('--json', 'entities').trim().split('\n').map((l) => JSON.parse(l).name).sort();
   say('CLI copy holds:', JSON.stringify(cliNames));
   if (!cliNames.includes('From browser')) throw new Error('the CLI did not receive the browser\'s write');
-  say('PASS');
+  say('PASS: join and replication');
+
+  // --- Act 2: leave this device, then the join errors a person meets, then a proper re-join. ---
+  const startServe = async () => {
+    serve = spawn(process.execPath, [BIN, '-p', 'cli', 'serve'], { env });
+    await withT(new Promise((res, rej) => {
+      serve.stderr.on('data', (d) => { if (/serving:/.test(String(d))) res(); });
+      serve.on('exit', (c) => rej(new Error(`serve exited ${c}`)));
+    }), 120_000, 'serve');
+  };
+  const stopServe = async () => { const s2 = new Promise((r) => serve.once('exit', r)); serve.kill('SIGINT'); await s2; serve = undefined; };
+  const prefixDbs = () => page.evaluate(async () => (await indexedDB.databases()).map((d) => d.name).filter((n) => n?.startsWith('bonum-sereus-')));
+  const joinWith = async (text, expectError) => {
+    await page.fill('[data-testid=invitation]', text);
+    await page.click('button:has-text("Join")');
+    if (!expectError) return withT(page.waitForURL((u) => u.pathname === '/', { timeout: 240_000 }), 245_000, 'join');
+    const alert = page.locator('[role=alert]');
+    await withT(alert.waitFor({ timeout: 200_000 }), 205_000, `join error (${expectError})`);
+    const message = await alert.textContent();
+    if (!expectError.test(message)) throw new Error(`unexpected join error: ${message}`);
+    return message;
+  };
+
+  say('act 2: databases before leaving:', (await prefixDbs()).length);
+  await page.goto(`http://localhost:${port}/sereus`, { waitUntil: 'networkidle' });
+  page.once('dialog', (d) => d.accept());
+  await page.click('button:has-text("Remove this browser")');
+  await withT(page.waitForSelector('[data-testid=invitation]', { timeout: 60_000 }), 65_000, 'not set up after leaving');
+  say('left this device; databases now:', JSON.stringify(await prefixDbs()));
+
+  await startServe();
+  say('spent invitation →', await joinWith(invitation, /already used|expired/));
+
+  await stopServe();
+  const fresh = bonum('invite-device').split('\n').find((l) => l.startsWith('invitation\t')).split('\t')[1];
+  say('device offline →', await joinWith(fresh, /reach/));
+
+  await startServe();
+  await joinWith(fresh);
+  const again = await withT(names(), 120_000, 'browser entities after re-join');
+  say('re-joined; browser sees:', JSON.stringify(again));
+  if (!again.includes('From CLI') || !again.includes('From browser')) throw new Error('re-joined browser is missing books');
+  say('PASS: leave, join errors, re-join');
 } catch (e) {
   failed = true;
   say('FAILED:', String(e?.message ?? e).slice(0, 400));

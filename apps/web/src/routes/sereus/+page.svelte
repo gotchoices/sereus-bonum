@@ -74,7 +74,7 @@
     const err = e as { name?: string; code?: string; message?: string };
     const text = `${err.name ?? ''} ${err.code ?? ''} ${err.message ?? ''}`;
     if (/spent|expired|used/i.test(text)) return 'This invitation has expired or was already used. Ask your other device for a new one (bonum invite-device).';
-    if (/Unreachable/i.test(text)) return "Couldn't reach your device. It must be online (bonum serve) and reachable from this browser.";
+    if (/Unreachable|TimeoutError|timed? ?out|aborted/i.test(text)) return "Couldn't reach your device. It must be online (bonum serve) and reachable from this browser.";
     if (/another party|different cadre|wrong party/i.test(text)) return 'This invitation is for a different cadre than the one this browser belongs to.';
     if (/prefix|decode|base64|shape|version/i.test(text)) return "That doesn't look like a device invitation. Copy the whole text, starting with sereus-invite:.";
     return err.message ?? String(e);
@@ -118,6 +118,20 @@
       notifyError(e, 'Could not change relays');
     } finally {
       busy = null;
+    }
+  }
+
+  async function leaveThisDevice() {
+    if (!cadre) return;
+    const ok = confirm('Remove this browser\'s copy? This deletes the books, identity and keys kept in this browser. Your cadre and its other devices keep everything; this browser starts over, not set up.');
+    if (!ok) return;
+    busy = 'Removing this browser\'s copy…';
+    try {
+      await cadre.leaveThisDevice();
+      location.assign('/sereus'); // a full reload: nothing of the old device stays in memory
+    } catch (e) {
+      busy = null;
+      notifyError(e, 'Could not remove this browser\'s copy');
     }
   }
 
@@ -222,6 +236,11 @@
           <button class="btn-secondary" onclick={() => setRelays([...device.relays, relayInput.trim()])} disabled={!relayInput.trim() || !!busy}>Add</button>
         </div>
       </section>
+      <section class="card leave">
+        <h2>Leave this device</h2>
+        <p class="note">Deletes this browser's books, identity and keys. Your cadre and its other devices keep everything.</p>
+        <button class="btn-danger" onclick={leaveThisDevice} disabled={!!busy}>Remove this browser's copy</button>
+      </section>
     {/if}
   {/if}
 </div>
@@ -251,5 +270,7 @@
   .invitation code { word-break: break-all; font-size: 0.75rem; }
   .relay, .relay-add { display: flex; gap: var(--space-sm); align-items: center; margin-bottom: var(--space-sm); }
   .btn-link { background: none; border: none; color: var(--accent-color); cursor: pointer; font-size: 0.8125rem; padding: 0; }
+  .leave { border-color: rgba(239, 68, 68, 0.4); }
+  .btn-danger { background: rgb(220, 38, 38); color: white; border: none; padding: var(--space-sm) var(--space-md); border-radius: var(--radius-sm); cursor: pointer; }
   @media (max-width: 640px) { .choices { grid-template-columns: 1fr; } }
 </style>

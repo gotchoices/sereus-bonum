@@ -40,6 +40,8 @@ const parseXml = (text: string): XmlElement => {
 export const sources = [gnucashSource({ parseXml })];
 
 export interface OpenOptions {
+  /** `serve`: run as the cadre's always-on member (node profile `storage`). */
+  alwaysOn?: boolean;
   /** Seconds to wait for a strand's node and books (`--wait`). */
   waitSeconds?: number;
   /** `found`: this run founds the books' strand, so it seeds them. */
@@ -63,7 +65,7 @@ export async function openBooks(profile: Profile, opts: OpenOptions = {}): Promi
       });
     } else {
       if (!json.strandId && !opts.found && !json.joined) throw new CliError(EXIT.error, `profile "${profile.name}" has no books yet (run: bonum found <name>)`);
-      node = nodeFor(profile, opts.waitSeconds);
+      node = nodeFor(profile, opts.waitSeconds, opts.alwaysOn ? 'storage' : 'transaction');
       const started = node;
       await started.start();
       let strandId = json.strandId ?? (json.joined ? await adoptPartyStrand(started, profile) : undefined);
@@ -106,11 +108,11 @@ export async function openBooks(profile: Profile, opts: OpenOptions = {}): Promi
 }
 
 /** The profile's cadre node (strand profiles), not yet started. */
-export function nodeFor(profile: Profile, waitSeconds = 30): CliNode {
+export function nodeFor(profile: Profile, waitSeconds = 30, nodeProfile: 'storage' | 'transaction' = 'transaction'): CliNode {
   const json = profile.read();
   return new CliNode({
     dir: profile.dir, partyId: json.partyId!, relays: json.relays ?? [], listen: json.listen ?? [],
-    waitMs: waitSeconds * 1000, joined: !!json.joined,
+    waitMs: waitSeconds * 1000, joined: !!json.joined, profile: nodeProfile,
   });
 }
 

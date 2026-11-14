@@ -13,6 +13,7 @@ import { writable, type Readable } from 'svelte/store';
 import { SAPP_ID, SAPP_VERSION, appSchemaDDL } from '@bonum/core';
 import { log } from '$lib/logger';
 import { createWebEdgeNode } from './sereus/web-edge-platform';
+import { DB_PREFIX, closeStores } from './sereus/strand-storage';
 
 /** Bonum's app config for its strands: the schema in its strand form (core protocol/schema.ts). */
 const BONUM_SAPP = { id: SAPP_ID, version: SAPP_VERSION, schema: appSchemaDDL(), signature: '' };
@@ -46,6 +47,7 @@ class WebCadreService {
   private readonly state = writable<DeviceState>({ status: 'stopped', owner: false, relays: [] });
   /** True only in the session that founded the books: the engine seeds the base catalog then, and never on a joiner. */
   foundedThisSession = false;
+  private leaving = false;
 
   constructor() {
     this.edge.onStatus(() => void this.publish());
@@ -113,10 +115,17 @@ class WebCadreService {
   private async attachBooks(): Promise<StrandInstance> {
     const node = await this.ensureStarted();
     const strandId = (await this.recordedBooks()) ?? (await this.awaitOfferedBooks(node));
-    const running = node.getStrands().get(strandId);
-    if (running?.database) return running;
-    const row = node.getDiscoveredStrands().get(strandId);
-    if (!row) throw new Error(`This party's books (${strandId}) were not offered by the cadre.`);
+    // After a restart the control network re-offers the party's strands shortly after start: wait for this one.
+    const deadline = Date.now() + OFFER_WAIT_MS;
+    let row = node.getDiscoveredStrands().get(strandId);
+    for (;;) {
+      const running = node.getStrands().get(strandId);
+      if (running?.database) return running;
+      row = node.getDiscoveredStrands().get(strandId);
+      if (row) break;
+      if (Date.now() > deadline) throw new Error(`This party's books (${strandId}) were not offered by the cadre.`);
+      await new Promise((r) => setTimeout(r, 250));
+    }
     // A joined device: the founder's Header has to reach it before the strand is writable (attachStrandWhenWritable waits).
     const instance = await attachStrandWhenWritable(node, { strandRow: row, sAppConfig: BONUM_SAPP });
     log.data.info(`[Cadre] books attached: ${strandId}`);
@@ -178,6 +187,7 @@ class WebCadreService {
   }
 
   private async publish(): Promise<void> {
+    if (this.leaving) return; // reading the state reopens the databases a leave is deleting
     const status = this.edge.status;
     const options = this.edge.options ?? (await this.edge.loadSavedStart().catch(() => undefined))?.options;
     this.state.set({
@@ -192,10 +202,45 @@ class WebCadreService {
     });
   }
 
+  /**
+   * Remove this browser's copy (Settings → Sereus → Leave this device): stop the node, then delete every database it
+   * kept (identity, owner key, node-local records, control and strand blocks). The cadre and its other devices keep
+   * everything; this browser starts over, not set up. Another open tab of this site blocks a delete.
+   */
+  async leaveThisDevice(): Promise<void> {
+    this.leaving = true;
+    this.books = null;
+    await this.edge.stop().catch(() => undefined);
+    await closeStores();
+    const names = (await indexedDB.databases()).map((d) => d.name).filter((n): n is string => !!n?.startsWith(DB_PREFIX));
+    for (const name of names) {
+      // `blocked` also fires briefly for this page's own connections while they finish closing, so retry a few
+      // times before concluding another tab holds the database.
+      for (let attempt = 1; ; attempt++) {
+        const outcome = await deleteDatabase(name);
+        if (outcome === 'deleted') break;
+        if (attempt === 6) throw new Error('Close the other tabs of this site first: they still hold this device open.');
+        await closeStores();
+        await new Promise((r) => setTimeout(r, 300 * attempt));
+      }
+    }
+    log.data.info(`[Cadre] left this device: deleted ${names.length} databases`);
+  }
+
   async stop(): Promise<void> {
     this.books = null;
     await this.edge.stop();
   }
+}
+
+/** Delete one IndexedDB database; `blocked` while a connection to it is still open. */
+function deleteDatabase(name: string): Promise<'deleted' | 'blocked'> {
+  return new Promise((resolve, reject) => {
+    const request = indexedDB.deleteDatabase(name);
+    request.onsuccess = () => resolve('deleted');
+    request.onerror = () => reject(request.error ?? new Error(`Deleting ${name} failed`));
+    request.onblocked = () => resolve('blocked');
+  });
 }
 
 export const webCadreService = new WebCadreService();

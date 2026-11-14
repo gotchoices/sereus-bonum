@@ -698,9 +698,21 @@ Specs: [cli/commands.md](../design/specs/cli/commands.md), [domain/interfaces.md
     (`requireSignedSchemas: false`). Doing it properly means a Bonum author keypair (private key kept out of the
     repo, used at release), `SAPP_ID` = its public key (a new strand filter, so existing strands stop matching), and
     a signature per schema version in `@bonum/core` protocol.
-  - ⬜ **J6b:** "Leave this device"; a QR code for invitations; owner-key export/import; a `storage` profile for the
-    CLI when it serves (My Devices' "Kind" reads the node profile); join-error mapping checked against real
-    refusals (expired, spent, unreachable, wrong party).
+  - 🔄 **J6b (2026-11-14).**
+    - ✅ **Leave this device:** stops the node and deletes the browser's `bonum-sereus-*` databases, back to not set up.
+      State refreshes are held off during the delete, which otherwise reopened the node-local database and blocked
+      it, and a blocked delete is retried briefly.
+    - ✅ **Fixed: a founder couldn't reopen its own books after a reload.** The control network re-offers the strand
+      shortly after start; opening now waits for the offer (as a joiner already did) instead of failing.
+    - ✅ **Join errors checked against real refusals:** a spent invitation, and the inviting device offline. The
+      offline case is recognised by the join's timeout (it shows only after the 120 s wait).
+    - ✅ **`bonum serve` publishes the `storage` node profile** (one-shot commands stay `transaction`), so My Devices
+      shows it as Always-on.
+    - **Verified:** `scripts/cadre-join-smoke.mjs` act 1 (join, My Devices, replication both ways) and act 2 (leave →
+      spent invitation → device offline → re-join with both entities back); the CLI two-device test; the p2p smoke;
+      check, unit, build, e2e.
+    - ⬜ Still to do: a QR code for invitations; owner-key export/import; a shorter or progressive "can't reach your
+      device" (today it appears after 120 s).
 - ⬜ **J7 Always-on + automation.** `bonum serve` (systemd unit), cron recipes for `sync` and
   `backup`.
 - ✅ **Mirror sync (2026-11-12; decided 2026-11-11: mirror the source exactly, deleting orphans).** Spec:

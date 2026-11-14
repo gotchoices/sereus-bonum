@@ -175,7 +175,7 @@ const inviteDevice: Command = async (ctx, args) => {
 const serve: Command = async (ctx) => {
   // The always-on member (J7 grows this: handing other commands to it, a systemd unit). For now: keep the node and its
   // books up until interrupted, so other devices can join and sync.
-  const books = await openBooks(ctx.profile, { waitSeconds: ctx.waitSeconds });
+  const books = await openBooks(ctx.profile, { waitSeconds: ctx.waitSeconds, alwaysOn: true });
   const node = books.node;
   note(`serving: peer ${node?.running.peerId?.toString() ?? '?'}; listening ${node?.listenAddrs().join(' ') || '(nowhere)'}; Ctrl-C to stop`);
   await new Promise<void>((resolve) => {

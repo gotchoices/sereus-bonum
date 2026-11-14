@@ -37,6 +37,11 @@ export interface NodeOptions {
    * already lists (cadre-core's wireJoinedOwnerKey).
    */
   joined: boolean;
+  /**
+   * The node profile it publishes: `storage` for the always-on member (`bonum serve`), `transaction` for a one-shot
+   * command. Other devices show it as the machine's kind (Settings → Sereus → My devices).
+   */
+  profile?: 'storage' | 'transaction';
 }
 
 export class CliNode {
@@ -68,7 +73,7 @@ export class CliNode {
       keyStore: this.keyStore,
       identityKeyId: DEFAULT_IDENTITY_KEY_ID,
       controlNetwork: { partyId, bootstrapNodes: [] },
-      profile: 'transaction',
+      profile: this.opts.profile ?? 'transaction',
       storage: {
         provider: (scope: string) => {
           const store = new FileRawStorage(join(dir, 'blocks', scope));

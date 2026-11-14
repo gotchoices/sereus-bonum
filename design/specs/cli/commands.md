@@ -146,7 +146,7 @@ snapshot doesn't change.
 | `owner-keys` | List the party's owner keys: `row  key  label  heldHere  trusted`. Later: `export` / `import` |
 | `listen [<multiaddr>… \| none]` | Where this device accepts connections, e.g. `/ip4/0.0.0.0/tcp/4002/ws`. Without one, other devices reach it only through a relay |
 | `relays [add <addr> \| remove <addr>]` | The relays this node uses to be reachable |
-| `serve` | Keep this device online for the cadre until interrupted. Later: other commands handed to it while it runs, and a systemd unit (`bonum service`) |
+| `serve` | Keep this device online for the cadre until interrupted, as an always-on member (other devices list it as Always-on). Later: other commands handed to it while it runs, and a systemd unit (`bonum service`) |
 
 Sharing books with other people (strand invitations, members) arrives with the web app's sharing
 screens. See [domain/interfaces.md](../domain/interfaces.md) § Devices and members.

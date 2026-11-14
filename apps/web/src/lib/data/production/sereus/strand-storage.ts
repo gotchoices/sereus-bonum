@@ -29,7 +29,7 @@ import {
 import type { IKVStore, IRawStorage } from '@optimystic/db-p2p';
 
 /** IndexedDB database-name prefix; one database per scope key. */
-const DB_PREFIX = 'bonum-sereus-';
+export const DB_PREFIX = 'bonum-sereus-';
 
 /**
  * The key of the database holding this tab's **node-local** `kv` records — its key store
