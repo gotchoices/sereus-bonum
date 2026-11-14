@@ -138,3 +138,9 @@ choices.
 **Agreed with Kyle (2026-11-14): worth proposing.** When it is proposed, first survey the other `ser/` apps with web
 versions (erp is the prime candidate) for their own copies of this glue, and name in the proposal which apps should
 adopt the common module.
+**Survey (2026-11-14):** no other `ser/` app has its own copy of the *browser* glue yet. erp's web app runs its cadre
+node on the **server** (SvelteKit `lib/server/data.ts`, `FileRawStorage`, cadre-core), not in the browser; taleus's web
+UI has no Sereus dependencies; chat has no web target yet. So for the browser module, the adopters would be Bonum (to
+swap its copy) and chat's planned web target. **A second candidate surfaced:** a common *Node* host (cadre-core node
+over cadre-core's file stores, owner genesis, closing block stores on stop). Bonum's CLI (`apps/cli/src/node.ts`),
+chat's serchat (`apps/cli/src/host.ts`) and erp's server each build one today. Worth proposing together.
