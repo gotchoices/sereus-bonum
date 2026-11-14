@@ -722,8 +722,19 @@ Specs: [cli/commands.md](../design/specs/cli/commands.md), [domain/interfaces.md
     - ✅ **Fixed: the device panel could stick at "Starting… / Member" after a reload** (overlapping state refreshes;
       now latest-wins). A browser's owner key is labelled "Bonum in a browser" (cadre-core's default is "phone").
     - Screen checked by screenshot (not set up; owner after reload).
-- ⬜ **J7 Always-on + automation.** `bonum serve` (systemd unit), cron recipes for `sync` and
-  `backup`.
+- 🔄 **J7 Always-on + automation (2026-11-14).**
+  - ✅ **`bonum serve` takes the profile's other commands** over a Unix socket (`apps/cli/src/serve.ts`): `sync`, `sql`,
+    `report`, `invite-device`, `devices`, … are handed to the running server, one at a time, in the caller's working
+    directory, with output streamed back (output now goes through redirectable sinks). With no server, a command runs
+    itself. The socket lives in the profile folder, or under `/tmp/bonum-<uid>-<hash>.sock` when that path would pass
+    the Unix limit; it is mode 0600.
+  - ✅ **`bonum service [--system] [--user u]`** prints a systemd template unit, `bonum@.service`, with one instance per
+    profile; it stops cleanly on SIGTERM. **Guide: [deploy-linux.md](./deploy-linux.md)** (install, books, user or
+    system service, cron, joining from a laptop browser, troubleshooting).
+  - **Verified on macOS** (not yet under systemd): forwarding on a local profile (sync, entities, export to the
+    caller's folder, 3 concurrent commands queued, direct runs once stopped); on a strand profile, sync and
+    `invite-device` while serving (`strand.test.ts`); two profiles serving side by side on separate ports and sockets.
+  - ⬜ Kyle sets it up on his Linux server and joins from his laptop (docs/deploy-linux.md); fix what that turns up.
 - ✅ **Mirror sync (2026-11-12; decided 2026-11-11: mirror the source exactly, deleting orphans).** Spec:
   `domain/import.md` § Mirror. `ImportService.sync(parsed, target, 'mirror')` / `mirror()` in the core; `bonum sync`
   uses each book's `mode` (default mirror). **Schema v10** (`SCHEMA_VERSION` 9→10, mock 3→4): `entry.source_id`

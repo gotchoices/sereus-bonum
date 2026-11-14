@@ -44,15 +44,18 @@ describe.skipIf(!process.env.BONUM_STRAND_TEST)('two devices of one cadre (built
     expect(exported.code).toBe(0);
     const ownerKey = exported.out.split('\n').find((l) => l.startsWith('ownerKey\t'))!.split('\t')[1];
 
+    serving = spawn(process.execPath, [BIN, '-p', 'a', 'serve'], { env: { ...process.env, BONUM_HOME: home } });
+    await new Promise<void>((resolve, reject) => {
+      serving!.stderr!.on('data', (d: Buffer) => { if (/serving profile/.test(String(d))) resolve(); });
+      serving!.on('exit', (code) => reject(new Error(`serve exited ${code}`)));
+    });
+
+    // While A serves, its other commands are handed to it (a cron sync, minting an invitation) instead of failing on
+    // the profile's lock.
+    expect(bonum('a', '--json', 'sync').out).toMatch(/"status":"unchanged"/);
     const invite = bonum('a', 'invite-device');
     expect(invite.code).toBe(0);
     const invitation = invite.out.split('\n').find((l) => l.startsWith('invitation\t'))!.split('\t')[1];
-
-    serving = spawn(process.execPath, [BIN, '-p', 'a', 'serve'], { env: { ...process.env, BONUM_HOME: home } });
-    await new Promise<void>((resolve, reject) => {
-      serving!.stderr!.on('data', (d: Buffer) => { if (/serving:/.test(String(d))) resolve(); });
-      serving!.on('exit', (code) => reject(new Error(`serve exited ${code}`)));
-    });
 
     expect(bonum('b', 'init', '--join', invitation).code).toBe(0);
     expect(names(bonum('b', '--json', 'entities').out)).toEqual(['From A']);

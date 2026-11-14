@@ -1,7 +1,21 @@
 // stdout carries data only: one record per line, tab-separated (or JSON lines, or CSV). Progress, warnings
 // and errors go to stderr. See design/specs/cli/commands.md § Output.
 
+import { AsyncLocalStorage } from 'node:async_hooks';
+
 export type Format = 'tsv' | 'json' | 'csv';
+
+/**
+ * Where a command's output goes. Normally this process's stdout and stderr; while `bonum serve` runs a command handed
+ * to it by another `bonum`, the client's (serve.ts), streamed back over the profile's socket.
+ */
+export interface Sink {
+  out(text: string): void;
+  err(text: string): void;
+}
+export const sinks = new AsyncLocalStorage<Sink>();
+export const writeOut = (text: string) => { const s = sinks.getStore(); if (s) s.out(text); else process.stdout.write(text); };
+export const writeErr = (text: string) => { const s = sinks.getStore(); if (s) s.err(text); else process.stderr.write(text); };
 
 export interface OutputOptions {
   format: Format;
@@ -30,14 +44,14 @@ export function printRows(columns: string[], rows: Record<string, Value>[], out:
     if (out.header) lines.push(columns.join('\t'));
     for (const r of rows) lines.push(columns.map((c) => tsvField(r[c])).join('\t'));
   }
-  if (lines.length) process.stdout.write(lines.join('\n') + '\n');
+  if (lines.length) writeOut(lines.join('\n') + '\n');
 }
 
 /** Key/value output (`status`): `key<TAB>value` lines, or one JSON object. */
 export function printKeyValues(pairs: [string, Value][], out: OutputOptions): void {
-  if (out.format === 'json') process.stdout.write(JSON.stringify(Object.fromEntries(pairs)) + '\n');
+  if (out.format === 'json') writeOut(JSON.stringify(Object.fromEntries(pairs)) + '\n');
   else printRows(['key', 'value'], pairs.map(([key, value]) => ({ key, value })), { ...out, format: out.format === 'csv' ? 'csv' : 'tsv' });
 }
 
 /** A line for the person running the command (stderr). */
-export const note = (message: string) => process.stderr.write(message + '\n');
+export const note = (message: string) => writeErr(message + '\n');

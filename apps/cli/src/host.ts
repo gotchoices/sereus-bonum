@@ -6,6 +6,7 @@ import { ImportService } from '@bonum/core/import';
 import { gnucashSource, type XmlElement } from '@bonum/core/import/gnucash';
 import { configureLog } from '@bonum/core/log';
 import { CliError, EXIT } from './errors.js';
+import { writeErr } from './output.js';
 import type { Profile } from './profile.js';
 import { CliNode } from './node.js';
 import { randomUUID } from 'node:crypto';
@@ -24,7 +25,7 @@ export function configureLogging(verbose: boolean): void {
     level: verbose ? 'info' : 'warn',
     sink: (level, tag, args) => {
       const text = args.map((a) => (a instanceof Error ? a.message : typeof a === 'string' ? a : JSON.stringify(a))).join(' ');
-      process.stderr.write(`${level === 'error' ? 'error' : level === 'warn' ? 'warning' : tag.toLowerCase()}: ${text}\n`);
+      writeErr(`${level === 'error' ? 'error' : level === 'warn' ? 'warning' : tag.toLowerCase()}: ${text}\n`);
     },
   });
 }

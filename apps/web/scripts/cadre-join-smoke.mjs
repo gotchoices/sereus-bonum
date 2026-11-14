@@ -41,7 +41,7 @@ try {
 
   serve = spawn(process.execPath, [BIN, '-p', 'cli', 'serve'], { env });
   await withT(new Promise((res, rej) => {
-    serve.stderr.on('data', (d) => { if (/serving:/.test(String(d))) res(); });
+    serve.stderr.on('data', (d) => { if (/serving profile/.test(String(d))) res(); });
     serve.on('exit', (c) => rej(new Error(`serve exited ${c}`)));
   }), 120_000, 'serve');
   say('CLI: serving');
@@ -103,7 +103,7 @@ try {
   const startServe = async () => {
     serve = spawn(process.execPath, [BIN, '-p', 'cli', 'serve'], { env });
     await withT(new Promise((res, rej) => {
-      serve.stderr.on('data', (d) => { if (/serving:/.test(String(d))) res(); });
+      serve.stderr.on('data', (d) => { if (/serving profile/.test(String(d))) res(); });
       serve.on('exit', (c) => rej(new Error(`serve exited ${c}`)));
     }), 120_000, 'serve');
   };

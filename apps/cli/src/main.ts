@@ -4,7 +4,9 @@ import { COMMANDS } from './commands.js';
 import { CliError, EXIT } from './errors.js';
 import { configureLogging } from './host.js';
 import { Profile } from './profile.js';
-import type { Format } from './output.js';
+import { forwardToServer } from './serve.js';
+import type { Books } from './host.js';
+import { writeOut, writeErr, type Format } from './output.js';
 
 const HELP = `bonum — Bonum's command-line client
 
@@ -23,7 +25,12 @@ commands:
 ${Object.values(COMMANDS).map((c) => `  ${c.help}`).join('\n')}
 `;
 
-export async function main(argv: string[]): Promise<number> {
+/** Commands that open the profile's books or node: handed to a running `bonum serve` of that profile, if there is one. */
+const SERVED = new Set(['status', 'entities', 'accounts', 'sync', 'import', 'sql', 'report', 'export', 'backup', 'restore',
+  'devices', 'owner-keys', 'invite-device']);
+
+/** `served`: the books of the `bonum serve` running this command for another process. */
+export async function main(argv: string[], served?: Books): Promise<number> {
   const opts: { profile?: string; home?: string; format: Format; header: boolean; verbose: boolean; wait: number } =
     { format: 'tsv', header: false, verbose: false, wait: 30 };
   let i = 0;
@@ -44,15 +51,15 @@ export async function main(argv: string[]): Promise<number> {
     else if (a === '--csv') opts.format = 'csv';
     else if (a === '--header') opts.header = true;
     else if (a === '-v' || a === '--verbose') opts.verbose = true;
-    else if (a === '-h' || a === '--help') { process.stdout.write(HELP); return EXIT.ok; }
+    else if (a === '-h' || a === '--help') { writeOut(HELP); return EXIT.ok; }
     else if (a === '--version') {
       const pkg = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')) as { version: string };
-      process.stdout.write(`${pkg.version}\n`);
+      writeOut(`${pkg.version}\n`);
       return EXIT.ok;
     } else throw new CliError(EXIT.usage, `unknown option ${a} (bonum --help)`);
   }
   const [name, ...args] = argv.slice(i);
-  if (!name) { process.stdout.write(HELP); return EXIT.usage; }
+  if (!name) { writeOut(HELP); return EXIT.usage; }
 
   // A command may be shortened to any unique beginning of its name.
   const matches = Object.keys(COMMANDS).filter((c) => c === name || c.startsWith(name));
@@ -63,25 +70,31 @@ export async function main(argv: string[]): Promise<number> {
       : `unknown command "${name}" (bonum --help)`);
   }
 
-  configureLogging(opts.verbose);
+  const profile = Profile.fromOptions(opts);
+  if (!served && SERVED.has(command)) {
+    // A running server of this profile holds its books: hand it the command (and its global options) instead.
+    const code = await forwardToServer(profile.dir, argv);
+    if (code !== undefined) return code;
+  }
+  if (!served) configureLogging(opts.verbose);
   return COMMANDS[command].run(
-    { profile: Profile.fromOptions(opts), out: { format: opts.format, header: opts.header }, waitSeconds: opts.wait },
+    { profile, out: { format: opts.format, header: opts.header }, waitSeconds: opts.wait, books: served },
     args,
   );
 }
 
-export async function runCli(argv: string[]): Promise<number> {
+export async function runCli(argv: string[], served?: Books): Promise<number> {
   try {
-    return await main(argv);
+    return await main(argv, served);
   } catch (e) {
-    if (e instanceof CliError) { process.stderr.write(`bonum: ${e.message}\n`); return e.code; }
+    if (e instanceof CliError) { writeErr(`bonum: ${e.message}\n`); return e.code; }
     const err = e as { code?: string; message?: string };
     if (err?.code === 'ERR_PARSE_ARGS_UNKNOWN_OPTION' || err?.code === 'ERR_PARSE_ARGS_INVALID_OPTION_VALUE' ||
         err?.code === 'ERR_PARSE_ARGS_UNEXPECTED_POSITIONAL') {
-      process.stderr.write(`bonum: ${err.message}\n`);
+      writeErr(`bonum: ${err.message}\n`);
       return EXIT.usage;
     }
-    process.stderr.write(`bonum: ${err?.message ?? String(e)}\n`);
+    writeErr(`bonum: ${err?.message ?? String(e)}\n`);
     if (process.env.BONUM_DEBUG) console.error(e);
     return EXIT.error;
   }
