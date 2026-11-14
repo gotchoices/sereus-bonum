@@ -673,18 +673,34 @@ Specs: [cli/commands.md](../design/specs/cli/commands.md), [domain/interfaces.md
     it. Opt-in test: `BONUM_STRAND_TEST=1 yarn workspace bonum-cli test` (`apps/cli/src/strand.test.ts`, ~1 min).
   - ⬜ **Deferred:** the engine routing entities across *several* strands. A party has one Bonum strand until sharing
     (J8), so it lands with J8. Also: `owner-keys export`/`import`, and commands handed to a running `serve` (J7).
-  - ⚠️ **Open: the regression tripwire test fails on this machine since 2026-11-13 (not a code regression).** The
-    page's Vite client socket closes during the long books-wide seed (~35 s on the main thread), and Vite's client
-    then reloads the page ("Execution context was destroyed"). The dev server shows no close or restart, and the app
-    and the IndexedDB plugin don't reload. **It fails the same with the committed engine (HEAD 0b568c9) restored**,
-    so today's changes aren't the cause. Every other suite passes (check, unit, build, e2e 4/4, regression 6/7, p2p
-    smoke). Seen under load averages of 10–18. Disabling HMR on the test servers didn't help (reverted). Next: re-run
-    on a quiet machine; if it persists, check whether the root workspace install (Sereus stack, Re-optimizing
-    "because lockfile has changed") changed the web's dependency graph, e.g. via a worktree at the pre-J5 commit.
-- ⬜ **J6 The browser joins the cadre.** A Sereus settings screen (this device, my devices, owner
-  keys, relays) built on `reference-app-web`'s cadre-web modules. `cadre.ts` is no longer a bare
-  founder. The browser redeems the CLI's device invitation and sees the CLI-synced books. Spec the
-  screen first (`web/screens/sereus.md`).
+  - ✅ **Resolved (2026-11-14): the regression tripwire failure of 2026-11-13 was environmental.** The page's Vite socket
+    dropped mid-seed under load averages of 10–18, even with the committed engine restored. The next day the full suite
+    passed 7/7 with no change aimed at it.
+- 🔄 **J6 The browser joins the cadre.**
+  - ✅ **J6a (2026-11-14): the browser is a device of the cadre.** `production/cadre.ts` is rebuilt on cadre-core's
+    edge node (`createEdgeNode`) over IndexedDB. The platform glue (`production/sereus/`) is adapted from Sereus's
+    reference-app-web: key and node-local store, per-scope storage, WebSocket + circuit-relay transports.
+    - **Explicit setup:** a browser in Sereus mode that isn't set up opens no books and lands on `/sereus`
+      (`stores/app-init.ts`). From there it either **starts new books** (new party, owner genesis, closed books
+      strand; seeds only in that session: `founder` = `foundedThisSession`) or **joins the cadre** with a device
+      invitation (`edge.joinCadre`), adopting the party's books strand from the control network.
+    - **Settings → Sereus** (`routes/sereus`, spec `web/screens/sereus.md`): this device, first-run choices, my
+      devices, invite a device (owners), owner keys, relays.
+    - **Verified by `scripts/cadre-join-smoke.mjs`:** the CLI founds books, syncs and serves; a real browser lands on
+      `/sereus`, joins with the CLI's invitation (party ~1.4 s, books attached ~1 s later), sees the CLI's entity,
+      writes one of its own, and the CLI's copy holds it after the CLI stops. `scripts/p2p-smoke.mjs` now founds
+      explicitly on `/sereus`. Web gates green: check, unit, build (single-copy check), e2e 4/4, regression 7/7.
+    - **Breaking for existing p2p browsers:** new storage names (`bonum-sereus-*`), so an old bare-founder p2p
+      install starts over (not set up).
+  - ⬜ **Signed schemas: deferred (decided 2026-11-14), keep on the checklist.** Sereus fails closed on unsigned app schemas, and its model makes the sApp
+    id the author's public key, with each schema version signed by the author's private key (the reference apps do
+    this). Bonum uses `org.sereus.bonum` unsigned, and both the CLI and the browser relax the check
+    (`requireSignedSchemas: false`). Doing it properly means a Bonum author keypair (private key kept out of the
+    repo, used at release), `SAPP_ID` = its public key (a new strand filter, so existing strands stop matching), and
+    a signature per schema version in `@bonum/core` protocol.
+  - ⬜ **J6b:** "Leave this device"; a QR code for invitations; owner-key export/import; a `storage` profile for the
+    CLI when it serves (My Devices' "Kind" reads the node profile); join-error mapping checked against real
+    refusals (expired, spent, unreachable, wrong party).
 - ⬜ **J7 Always-on + automation.** `bonum serve` (systemd unit), cron recipes for `sync` and
   `backup`.
 - ✅ **Mirror sync (2026-11-12; decided 2026-11-11: mirror the source exactly, deleting orphans).** Spec:

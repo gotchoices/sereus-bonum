@@ -1,0 +1,255 @@
+<script lang="ts">
+  // Settings → Sereus: this browser as a device of the user's cadre. Spec: design/specs/web/screens/sereus.md.
+  import { onMount } from 'svelte';
+  import { goto } from '$app/navigation';
+  import { USE_OPTIMYSTIC } from '$lib/config';
+  import { initializeAppData } from '$lib/stores/app-init';
+  import { notifyError, notifySuccess } from '$lib/stores/notifications';
+  import type { DeviceState } from '$lib/data/production/cadre';
+  import type { CadreMachine, CadreOwnerKey } from '@serfab/cadre-core';
+
+  type Cadre = typeof import('$lib/data/production/cadre').webCadreService;
+  let cadre = $state<Cadre | null>(null);
+  let device = $state<DeviceState>({ status: 'stopped', owner: false, relays: [] });
+  let machines = $state<CadreMachine[]>([]);
+  let ownerKeys = $state<CadreOwnerKey[]>([]);
+  let busy = $state<string | null>(null);
+  let invitationText = $state('');
+  let joinError = $state<string | null>(null);
+  let invitation = $state<{ encoded: string; reach: string } | null>(null);
+  let relayInput = $state('');
+
+  const short = (id?: string) => (id ? `${id.slice(0, 8)}…${id.slice(-6)}` : '—');
+  const ago = (ms: number | null) => {
+    if (!ms) return '—';
+    const s = Math.round((Date.now() - ms) / 1000);
+    return s < 90 ? 'just now' : s < 5400 ? `${Math.round(s / 60)} min ago` : s < 129600 ? `${Math.round(s / 3600)} h ago` : `${Math.round(s / 86400)} days ago`;
+  };
+  const statusText: Record<string, string> = {
+    'not-set-up': 'Not set up', stopped: 'Stopped', starting: 'Starting…', joining: 'Joining…', running: 'Online',
+    removed: 'Removed from the cadre', failed: 'Offline',
+  };
+
+  onMount(() => {
+    if (!USE_OPTIMYSTIC) return;
+    let unsubscribe = () => {};
+    (async () => {
+      const mod = await import('$lib/data/production/cadre');
+      cadre = mod.webCadreService;
+      unsubscribe = cadre.device.subscribe((d) => { device = d; });
+      if (await cadre.isSetUp()) {
+        await cadre.ensureStarted().catch((e) => notifyError(e, 'Sereus could not start'));
+        await refreshLists();
+      }
+    })();
+    return () => unsubscribe();
+  });
+
+  async function refreshLists() {
+    if (!cadre) return;
+    try {
+      [machines, ownerKeys] = await Promise.all([cadre.machines(), cadre.ownerKeys()]);
+    } catch (e) {
+      notifyError(e, 'Could not read your cadre');
+    }
+  }
+
+  async function startNewBooks() {
+    if (!cadre) return;
+    busy = 'Creating your cadre and books…';
+    try {
+      await cadre.foundBooks();
+      await initializeAppData(); // seeds the new books' catalog (this session founded them)
+      notifySuccess('New books started on this browser. Consider adding an always-on device to your cadre.');
+      goto('/');
+    } catch (e) {
+      notifyError(e, 'Could not start new books');
+    } finally {
+      busy = null;
+    }
+  }
+
+  /** What a failed join means for the person, and what to do next. */
+  function explainJoinError(e: unknown): string {
+    const err = e as { name?: string; code?: string; message?: string };
+    const text = `${err.name ?? ''} ${err.code ?? ''} ${err.message ?? ''}`;
+    if (/spent|expired|used/i.test(text)) return 'This invitation has expired or was already used. Ask your other device for a new one (bonum invite-device).';
+    if (/Unreachable/i.test(text)) return "Couldn't reach your device. It must be online (bonum serve) and reachable from this browser.";
+    if (/another party|different cadre|wrong party/i.test(text)) return 'This invitation is for a different cadre than the one this browser belongs to.';
+    if (/prefix|decode|base64|shape|version/i.test(text)) return "That doesn't look like a device invitation. Copy the whole text, starting with sereus-invite:.";
+    return err.message ?? String(e);
+  }
+
+  async function joinMyCadre() {
+    if (!cadre || !invitationText.trim()) return;
+    joinError = null;
+    busy = 'Contacting your device…';
+    try {
+      await cadre.joinCadre(invitationText, AbortSignal.timeout(120_000));
+      busy = 'Receiving your books…';
+      await initializeAppData();
+      notifySuccess('This browser joined your cadre.');
+      goto('/');
+    } catch (e) {
+      joinError = explainJoinError(e);
+    } finally {
+      busy = null;
+    }
+  }
+
+  async function inviteDevice() {
+    if (!cadre) return;
+    try {
+      const result = await cadre.inviteDevice();
+      invitation = { encoded: result.encoded, reach: typeof result.reach === 'string' ? result.reach : JSON.stringify(result.reach) };
+    } catch (e) {
+      notifyError(e, 'Could not create an invitation');
+    }
+  }
+
+  async function setRelays(relays: string[]) {
+    if (!cadre) return;
+    busy = 'Reconnecting with the new relays…';
+    try {
+      await cadre.setRelays(relays);
+      relayInput = '';
+      await refreshLists();
+    } catch (e) {
+      notifyError(e, 'Could not change relays');
+    } finally {
+      busy = null;
+    }
+  }
+
+  const copy = (text: string) => navigator.clipboard.writeText(text).then(() => notifySuccess('Copied'));
+</script>
+
+<div class="sereus-page">
+  <header class="page-header">
+    <a href="/settings" class="back-link">← Settings</a>
+    <h1>Sereus</h1>
+  </header>
+
+  {#if !USE_OPTIMYSTIC}
+    <section class="card">
+      <h2>This browser keeps its books locally</h2>
+      <p class="note">Your books live in this browser only. To join your cadre (your other devices, such as the
+        <code>bonum</code> command on a home server), run the app in Sereus mode: <code>yarn dev:p2p</code>.</p>
+    </section>
+  {:else}
+    <section class="card" data-testid="this-device">
+      <h2>This device</h2>
+      <dl>
+        <dt>Status</dt><dd data-testid="device-status">{statusText[device.status] ?? device.status}{device.error ? ` (${device.error})` : ''}</dd>
+        <dt>Device id</dt><dd><code title={device.peerId}>{short(device.peerId)}</code></dd>
+        {#if device.status !== 'not-set-up'}
+          <dt>Role</dt><dd>{device.owner ? 'Owner (can invite devices)' : 'Member'}</dd>
+          <dt>Books</dt><dd>{device.booksStrandId ? `${short(device.booksStrandId)} ` : 'arriving from your cadre…'}</dd>
+        {/if}
+      </dl>
+    </section>
+
+    {#if busy}
+      <div class="busy" role="status">{busy}</div>
+    {/if}
+
+    {#if device.status === 'not-set-up'}
+      <section class="card choices">
+        <div class="choice">
+          <h2>Start new books here</h2>
+          <p class="note">Creates a new cadre with this browser as its owner, and new books in it. This browser is then
+            the only copy; adding an always-on device later keeps them safe.</p>
+          <button class="btn-primary" onclick={startNewBooks} disabled={!!busy}>Start new books</button>
+        </div>
+        <div class="choice">
+          <h2>Join my cadre</h2>
+          <p class="note">Paste a device invitation from one of your devices that is online, e.g. from
+            <code>bonum invite-device</code> on your always-on machine.</p>
+          <textarea bind:value={invitationText} rows="4" placeholder="sereus-invite:1.…" data-testid="invitation"></textarea>
+          {#if joinError}<p class="error" role="alert">{joinError}</p>{/if}
+          <button class="btn-primary" onclick={joinMyCadre} disabled={!!busy || !invitationText.trim()}>Join</button>
+        </div>
+      </section>
+    {:else}
+      <section class="card">
+        <h2>My devices <button class="btn-link" onclick={refreshLists}>Refresh</button></h2>
+        <table>
+          <thead><tr><th>Device</th><th>Kind</th><th>Last seen</th></tr></thead>
+          <tbody>
+            {#each machines as m (m.peerId)}
+              <tr>
+                <td><code title={m.peerId}>{short(m.peerId)}</code>{m.isSelf ? ' (this browser)' : ''}</td>
+                <td>{m.profile === 'storage' ? 'Always-on' : 'Occasional'}</td>
+                <td>{ago(m.lastPublishedAt)}</td>
+              </tr>
+            {/each}
+          </tbody>
+        </table>
+        {#if device.owner}
+          <div class="invite">
+            <button class="btn-secondary" onclick={inviteDevice}>Invite a device</button>
+            {#if invitation}
+              <p class="note">One device, within 24 hours. This browser can't accept connections itself
+                {invitation.reach === 'issuer-only' ? 'and no other device of your cadre is reachable, so this invitation will only work from a device that can reach this browser. Prefer inviting from your always-on device.' : '.'}</p>
+              <div class="invitation"><code>{invitation.encoded}</code><button class="btn-link" onclick={() => copy(invitation!.encoded)}>Copy</button></div>
+            {/if}
+          </div>
+        {/if}
+      </section>
+
+      <section class="card">
+        <h2>Owner keys</h2>
+        <table>
+          <thead><tr><th>Label</th><th>Key</th><th>Held here</th></tr></thead>
+          <tbody>
+            {#each ownerKeys as k (k.key)}
+              <tr><td>{k.label ?? '—'}</td><td><code title={k.key}>{short(k.key)}</code></td><td>{k.heldHere ? 'Yes' : ''}</td></tr>
+            {/each}
+          </tbody>
+        </table>
+        <p class="note">Export and import for recovery come later.</p>
+      </section>
+
+      <section class="card">
+        <h2>Relays</h2>
+        {#each device.relays as r (r)}
+          <div class="relay"><code>{r}</code><button class="btn-link" onclick={() => setRelays(device.relays.filter((x) => x !== r))}>Remove</button></div>
+        {:else}
+          <p class="note">No relays: other devices can't reach this browser, but it can still reach your always-on device.</p>
+        {/each}
+        <div class="relay-add">
+          <input bind:value={relayInput} placeholder="/dns4/relay.example/tcp/443/wss/p2p/…" />
+          <button class="btn-secondary" onclick={() => setRelays([...device.relays, relayInput.trim()])} disabled={!relayInput.trim() || !!busy}>Add</button>
+        </div>
+      </section>
+    {/if}
+  {/if}
+</div>
+
+<style>
+  .sereus-page { max-width: 760px; margin: 0 auto; padding: var(--space-lg); }
+  .page-header { margin-bottom: var(--space-xl); }
+  .back-link { display: block; font-size: 0.875rem; color: var(--text-muted); text-decoration: none; margin-bottom: var(--space-sm); }
+  .back-link:hover { color: var(--accent-color); }
+  .page-header h1 { margin: 0; font-size: 1.75rem; }
+  .card { background: var(--bg-card); border: 1px solid var(--border-color); border-radius: var(--radius-md); padding: var(--space-lg); margin-bottom: var(--space-lg); }
+  .card h2 { margin: 0 0 var(--space-md) 0; font-size: 1.125rem; display: flex; align-items: center; gap: var(--space-sm); }
+  dl { display: grid; grid-template-columns: max-content 1fr; gap: var(--space-xs) var(--space-lg); margin: 0; }
+  dt { color: var(--text-muted); }
+  dd { margin: 0; }
+  .choices { display: grid; grid-template-columns: 1fr 1fr; gap: var(--space-lg); }
+  .choice { display: flex; flex-direction: column; gap: var(--space-sm); }
+  .choice button { align-self: flex-start; }
+  textarea, input { width: 100%; font-family: var(--font-mono, monospace); font-size: 0.8125rem; padding: var(--space-sm); border: 1px solid var(--border-color); border-radius: var(--radius-sm); background: var(--bg-primary); color: var(--text-primary); }
+  .note { color: var(--text-muted); font-size: 0.875rem; margin: 0; }
+  .error { color: rgb(220, 38, 38); font-size: 0.875rem; margin: 0; }
+  .busy { padding: var(--space-md); margin-bottom: var(--space-lg); border-radius: var(--radius-md); background: var(--bg-secondary); }
+  table { width: 100%; border-collapse: collapse; font-size: 0.875rem; }
+  th, td { text-align: left; padding: var(--space-xs) var(--space-sm); border-bottom: 1px solid var(--border-color); }
+  .invite { margin-top: var(--space-md); display: flex; flex-direction: column; gap: var(--space-sm); }
+  .invitation { display: flex; gap: var(--space-sm); align-items: flex-start; }
+  .invitation code { word-break: break-all; font-size: 0.75rem; }
+  .relay, .relay-add { display: flex; gap: var(--space-sm); align-items: center; margin-bottom: var(--space-sm); }
+  .btn-link { background: none; border: none; color: var(--accent-color); cursor: pointer; font-size: 0.8125rem; padding: 0; }
+  @media (max-width: 640px) { .choices { grid-template-columns: 1fr; } }
+</style>

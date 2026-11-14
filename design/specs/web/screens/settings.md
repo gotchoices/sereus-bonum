@@ -76,12 +76,10 @@ Global application settings and user preferences.
 
 ---
 
-## Network Preferences (Future)
+## Sereus
 
-### Sereus Nodes
-- List of configured Sereus network nodes
-- Add/remove node functionality
-- Empty state: "No nodes configured yet"
+A link to the Sereus screen ([sereus.md](./sereus.md)): this device, joining your cadre, your devices, owner keys,
+relays.
 
 ---
 

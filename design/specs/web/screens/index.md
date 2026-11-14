@@ -12,6 +12,7 @@ Route names are PascalCase (used by tooling); Path is the actual SvelteKit route
 | Transaction Search | Search | `/search` | search.md | implemented |
 | Import | Import | `/import` | import.md | implemented |
 | Settings | Settings | `/settings` | settings.md | implemented |
+| Sereus | Sereus | `/sereus` | sereus.md | draft (J6) |
 | Saved Reports | SavedReports | (within EntityAccounts) | saved-reports-ux.md | future |
 
 Navigation and the global menu: [../navigation.md](../navigation.md).

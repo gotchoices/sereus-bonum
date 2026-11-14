@@ -26,6 +26,7 @@
     "@ai-sdk/google": "^2.0.46",
     "@ai-sdk/openai": "^2.0.86",
     "@bonum/core": "link:../../packages/core",
+    "@libp2p/circuit-relay-v2": "^4.2.13",
     "@libp2p/crypto": "^5.1.23",
     "@libp2p/interface": "3.3.0",
     "@libp2p/peer-id": "6.0.15",

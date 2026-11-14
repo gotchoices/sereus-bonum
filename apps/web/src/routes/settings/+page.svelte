@@ -253,29 +253,12 @@
     {/if}
   </section>
   
-  <!-- Network (Future) -->
+  <!-- Sereus: devices and cadre (design/specs/web/screens/sereus.md) -->
   <section class="settings-section network-section">
-    <h2>{$t('settings.network')} <span class="future-badge">Future</span></h2>
-    
+    <h2>Sereus</h2>
     <div class="setting-row">
-      <label class="setting-label">{$t('settings.sereus_nodes')}</label>
-      <button class="btn-add" disabled title="Adding nodes coming soon">+ {$t('settings.add_node')}</button>
-    </div>
-    
-    <div class="node-list">
-      <div class="node-list-empty">
-        {$t('settings.no_nodes_configured')}
-      </div>
-      <!-- Future: nodes will appear here as cards with remove buttons -->
-      <!--
-      <div class="node-card">
-        <div class="node-info">
-          <div class="node-url">wss://sereus.example.com:1234</div>
-          <div class="node-status">⚠ Offline</div>
-        </div>
-        <button class="btn-remove" disabled>Remove</button>
-      </div>
-      -->
+      <span class="setting-label">This device, your cadre, joining your other devices</span>
+      <a class="btn-add" href="/sereus">Open →</a>
     </div>
   </section>
 </div>

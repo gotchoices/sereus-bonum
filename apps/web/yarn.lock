@@ -4111,6 +4111,7 @@ __metadata:
     "@ai-sdk/google": "npm:^2.0.46"
     "@ai-sdk/openai": "npm:^2.0.86"
     "@bonum/core": "link:../../packages/core"
+    "@libp2p/circuit-relay-v2": "npm:^4.2.13"
     "@libp2p/crypto": "npm:^5.1.23"
     "@libp2p/interface": "npm:3.3.0"
     "@libp2p/peer-id": "npm:6.0.15"

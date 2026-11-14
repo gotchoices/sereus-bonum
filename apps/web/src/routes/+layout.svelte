@@ -1,8 +1,8 @@
 <script lang="ts">
   import { page } from '$app/stores';
   import { browser } from '$app/environment';
-  import { initializeEntities } from '$lib/stores/entities';
-  import { loadAccountGroups } from '$lib/stores/accounts';
+  import { initializeAppData } from '$lib/stores/app-init';
+  import { goto } from '$app/navigation';
   import { settings } from '$lib/stores/settings';
   import { t } from '$lib/i18n';
   import { log } from '$lib/logger';
@@ -60,13 +60,12 @@
       // Load settings first (synchronous from localStorage)
       settings.load();
       
-      Promise.all([
-        initializeEntities(),
-        loadAccountGroups()
-      ])
-        .then(() => {
+      initializeAppData()
+        .then((outcome) => {
           initialized = true;
-          console.log('[Layout] Initialization complete');
+          console.log('[Layout] Initialization complete:', outcome);
+          // Sereus mode, not set up: there are no books until this browser starts new ones or joins its cadre.
+          if (outcome === 'needs-sereus-setup' && $page.url.pathname !== '/sereus') goto('/sereus');
         })
         .catch((e) => {
           initError = e instanceof Error ? e.message : 'Failed to initialize';

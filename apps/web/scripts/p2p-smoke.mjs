@@ -1,4 +1,4 @@
-// p2p smoke: boot the quereus-p2p backend (single-node cadre in a real browser), import books-100,
+// p2p smoke: boot the quereus-p2p backend in a real browser, found new books on it (Settings → Sereus), import books-100,
 // check ledger == raw SUM and the strand's index count, reload, and check the data persisted.
 // Usage (from apps/web): node scripts/p2p-smoke.mjs   — prints a staged log; FAILED/TIMEOUT lines mean trouble.
 // Every stage has a timeout, so a hang shows where it hung instead of stalling the run.
@@ -16,6 +16,11 @@ p.on('pageerror',e=>say('  PAGEERROR', String(e).slice(0,300)));
 const waitReady=()=>withT(p.evaluate(async()=>{let last;for(let i=0;i<180;i++){try{const d=await window.__bonum.getDataService();await d.getUnits();return true;}catch(e){last=String(e);await new Promise(r=>setTimeout(r,500));}}return 'NOT READY: '+last;}),120000,'ready');
 try{
   await p.goto(`http://localhost:${PORT}/`,{waitUntil:'networkidle',timeout:60000}); await p.waitForFunction(()=>!!window.__bonum,{timeout:30000});
+  // Sereus mode starts not set up (design/specs/web/screens/sereus.md): found new books here, explicitly.
+  await withT(p.waitForURL('**/sereus', { timeout: 60000 }), 65000, 'redirect to /sereus');
+  await p.click('button:has-text("Start new books")');
+  await withT(p.waitForURL((u) => u.pathname === '/', { timeout: 120000 }), 125000, 'found books');
+  say('founded new books on this browser');
   say('ready:', await waitReady());
   const fx=JSON.parse(readFileSync(new URL('../../../tmp/books-100.json', import.meta.url),'utf8'));
   say('import start (books-100)');

@@ -1,122 +1,200 @@
-// Web CadreService — single-node Optimystic boot for the quereus-p2p backend.
+// The browser's Sereus device: cadre-core's edge node (createEdgeNode) over IndexedDB (./sereus/), and this party's
+// Bonum books on a strand. See docs/app-family.md § Cadre and strands and design/specs/web/screens/sereus.md.
 //
-// Mirrors health's CadreService (sereus/apps/mobile) but uses the browser
-// IndexedDB storage backend (@optimystic/db-p2p-storage-web) instead of RN leveldb.
-//
-// SCOPE: single node only. Building a multi-node cadre is experimental and on hold
-// (sereus cadre functionality is still in progress). This node is the strand's founder
-// (`founder: true`), so it runs the one-time membership bootstrap itself and never waits
-// on a first sync from peers — a solo node comes up on its own. Adding remote nodes is
-// future work.
-
-import { CadreNode, controlStorageScope, type CadreNodeConfig, type StrandInstance } from '@serfab/cadre-core';
-import { webSockets } from '@libp2p/websockets';
-import {
-  IndexedDBRawStorage,
-  openOptimysticWebDb,
-  loadOrCreateBrowserPeerKey,
-  type OptimysticWebDBHandle,
-} from '@optimystic/db-p2p-storage-web';
+// A browser is one device of the user's cadre. It is either not set up, or set up one of two ways, each an explicit act:
+//   foundBooks()  — a new party with this browser as its owner, and new books (a closed strand) in it;
+//   joinCadre()   — this browser joins the user's existing cadre with a device invitation from one of its devices
+//                   (for example `bonum invite-device`), and receives the party's books from the cadre.
+// The edge node keeps the start (party, relays, how it began) and restarts it on later loads.
+import { decodeCadreInvitation, generateStrandMemberKey, type CadreMachine, type CadreOwnerKey, type CadreNode, type StrandInstance } from '@serfab/cadre-core';
+import { attachStrandWhenWritable, type EdgeNodeStatus } from '@serfab/cadre-core/edge-node';
 import type { Database } from '@quereus/quereus';
+import { writable, type Readable } from 'svelte/store';
 import { SAPP_ID, SAPP_VERSION, appSchemaDDL } from '@bonum/core';
 import { log } from '$lib/logger';
+import { createWebEdgeNode } from './sereus/web-edge-platform';
 
-const PARTY_ID_KEY = 'bonum-party-id';
-const STRAND_ID_KEY = 'bonum-strand-id';
-const DB_PREFIX = 'optimystic-';
+/** Bonum's app config for its strands: the schema in its strand form (core protocol/schema.ts). */
+const BONUM_SAPP = { id: SAPP_ID, version: SAPP_VERSION, schema: appSchemaDDL(), signature: '' };
+/** Node-local record of this party's books strand id. */
+const booksKey = (partyId: string) => `bonum.books.${partyId}`;
+/** How long a joining browser waits for the cadre to offer the party's books. */
+const OFFER_WAIT_MS = 120_000;
 
-// The strand form of the schema (`create` stripped from every item): @bonum/core protocol/schema.ts.
-const BONUM_SCHEMA_DDL = appSchemaDDL();
+export class NotSetUpError extends Error {
+  constructor() {
+    super('This browser is not set up for Sereus yet: start new books or join your cadre (Settings → Sereus).');
+    this.name = 'NotSetUpError';
+  }
+}
 
-function getOrCreate(key: string): string {
-  let v = localStorage.getItem(key);
-  if (!v) { v = crypto.randomUUID(); localStorage.setItem(key, v); }
-  return v;
+export interface DeviceState {
+  status: EdgeNodeStatus['state'] | 'not-set-up';
+  peerId?: string;
+  partyId?: string;
+  owner: boolean;
+  origin?: 'founded' | 'joined';
+  booksStrandId?: string;
+  relays: string[];
+  error?: string;
 }
 
 class WebCadreService {
-  private node: CadreNode | null = null;
-  private strand: StrandInstance | null = null;
-  private startPromise: Promise<void> | null = null;
-  private readonly handles = new Map<string, OptimysticWebDBHandle>();
+  private readonly edge = createWebEdgeNode();
+  private books: StrandInstance | null = null;
+  private opening: Promise<StrandInstance> | null = null;
+  private readonly state = writable<DeviceState>({ status: 'stopped', owner: false, relays: [] });
+  /** True only in the session that founded the books: the engine seeds the base catalog then, and never on a joiner. */
+  foundedThisSession = false;
 
-  async ensureStarted(): Promise<void> {
-    if (this.strand) return;
-    if (this.startPromise) return this.startPromise;
-    this.startPromise = this.doStart();
-    try { await this.startPromise; } catch (e) {
-      // Tear down the half-started node before allowing a retry: cadre ≥1.x registers each
-      // storage handle in a process-wide cache pool, so a leaked node makes every retry fail
-      // with "two caches over one backing store never converge".
-      await this.stop().catch(() => { /* best effort */ });
-      throw e;
+  constructor() {
+    this.edge.onStatus(() => void this.publish());
+  }
+
+  /** The device's state, for the Sereus screen. */
+  get device(): Readable<DeviceState> {
+    return this.state;
+  }
+
+  /** Whether this browser has been set up (founded or joined a cadre). Also refreshes `device`. */
+  async isSetUp(): Promise<boolean> {
+    const setUp = !!(await this.edge.loadSavedStart());
+    await this.publish();
+    return setUp;
+  }
+
+  /** Start the node from the saved start. Throws NotSetUpError when there is none. */
+  async ensureStarted(): Promise<CadreNode> {
+    if (this.edge.node) return this.edge.node;
+    const saved = await this.edge.loadSavedStart();
+    if (!saved) {
+      await this.publish();
+      throw new NotSetUpError();
+    }
+    return this.edge.start(saved.options);
+  }
+
+  /** Found a new party with this browser as its owner, and new books in it. */
+  async foundBooks(relayAddrs: string[] = []): Promise<void> {
+    if (await this.isSetUp()) throw new Error('This browser is already set up.');
+    const node = await this.edge.start({ partyId: crypto.randomUUID(), bootstrapAddrs: [], relayAddrs, origin: 'founded' });
+    if (this.edge.status.state !== 'running' || this.edge.status.owner !== 'enrolled') {
+      throw new Error('This browser could not become the owner of its new cadre.');
+    }
+    const strandId = crypto.randomUUID();
+    const { instance, strandRow } = await node.foundStrand({
+      strandId, type: 'c', memberPrivateKey: await generateStrandMemberKey(), sAppConfig: BONUM_SAPP,
+    });
+    if (!strandRow.MemberPrivateKey) throw new Error(`Books strand ${strandId} was founded without a membership key.`);
+    await this.recordBooks(strandId);
+    this.books = instance;
+    this.foundedThisSession = true;
+    log.data.info(`[Cadre] founded books ${strandId}`);
+    await this.publish();
+  }
+
+  /** Join the user's cadre with a device invitation (pasted text). */
+  async joinCadre(invitationText: string, signal?: AbortSignal): Promise<void> {
+    const invitation = decodeCadreInvitation(invitationText.trim());
+    await this.edge.joinCadre(invitation, { signal });
+    log.data.info(`[Cadre] joined party ${invitation.partyId}`);
+    await this.publish();
+  }
+
+  /** The books' database: start the node, find the party's books strand, attach it. */
+  async openBooks(): Promise<Database> {
+    if (!this.books) {
+      this.opening ??= this.attachBooks().finally(() => { this.opening = null; });
+      this.books = await this.opening;
+    }
+    return this.books.database!.getDatabase();
+  }
+
+  private async attachBooks(): Promise<StrandInstance> {
+    const node = await this.ensureStarted();
+    const strandId = (await this.recordedBooks()) ?? (await this.awaitOfferedBooks(node));
+    const running = node.getStrands().get(strandId);
+    if (running?.database) return running;
+    const row = node.getDiscoveredStrands().get(strandId);
+    if (!row) throw new Error(`This party's books (${strandId}) were not offered by the cadre.`);
+    // A joined device: the founder's Header has to reach it before the strand is writable (attachStrandWhenWritable waits).
+    const instance = await attachStrandWhenWritable(node, { strandRow: row, sAppConfig: BONUM_SAPP });
+    log.data.info(`[Cadre] books attached: ${strandId}`);
+    return instance;
+  }
+
+  /** A joined device learns the books strand from the control network's offer; it is recorded once seen. */
+  private async awaitOfferedBooks(node: CadreNode): Promise<string> {
+    const deadline = Date.now() + OFFER_WAIT_MS;
+    for (;;) {
+      const ids = [...new Set([...node.getStrands().keys(), ...node.getDiscoveredStrands().keys()])];
+      if (ids.length > 1) throw new Error(`This party has ${ids.length} Bonum strands; choosing among them arrives with sharing.`);
+      if (ids.length === 1) {
+        await this.recordBooks(ids[0]);
+        return ids[0];
+      }
+      if (Date.now() > deadline) throw new Error('No books arrived from your cadre yet: is one of your other devices online?');
+      await new Promise((r) => setTimeout(r, 500));
     }
   }
 
-  private async openHandle(strandId: string): Promise<OptimysticWebDBHandle> {
-    let h = this.handles.get(strandId);
-    if (!h) { h = await openOptimysticWebDb(DB_PREFIX + strandId); this.handles.set(strandId, h); }
-    return h;
+  private async recordedBooks(): Promise<string | undefined> {
+    const partyId = this.edge.options?.partyId;
+    return partyId ? this.edge.nodeLocalRecords().get(booksKey(partyId)) : undefined;
   }
 
-  private mustHandle(strandId: string): OptimysticWebDBHandle {
-    const h = this.handles.get(strandId);
-    if (!h) throw new Error(`Optimystic storage not pre-opened for strand ${strandId}`);
-    return h;
+  private async recordBooks(strandId: string): Promise<void> {
+    const records = this.edge.nodeLocalRecords();
+    await records.set(booksKey(this.edge.options!.partyId), strandId);
+    await records.flush();
   }
 
-  private async doStart(): Promise<void> {
-    const partyId = getOrCreate(PARTY_ID_KEY);
-    const strandId = getOrCreate(STRAND_ID_KEY);
-    log.data.info(`[Cadre] party=${partyId} strand=${strandId}`);
+  machines(): Promise<CadreMachine[]> {
+    return this.running().listMachines();
+  }
 
-    // Pre-open control + strand handles — the storage provider callback is sync, and cadre
-    // calls it once per scope key. The control database is party-scoped (cadre-core ≥1.x):
-    // its key is `controlStorageScope(partyId)`, not the bare literal 'control' — ask cadre
-    // for it rather than re-deriving the encoding. Strand scope keys are the strand id.
-    const controlHandle = await this.openHandle(controlStorageScope(partyId));
-    await this.openHandle(strandId);
-    const privateKey = await loadOrCreateBrowserPeerKey(controlHandle);
+  ownerKeys(): Promise<CadreOwnerKey[]> {
+    return this.edge.listOwnerKeys();
+  }
 
-    const config: CadreNodeConfig = {
-      privateKey,
-      controlNetwork: { partyId, bootstrapNodes: [] },
-      profile: 'transaction',
-      requireSignedSchemas: false,
-      strandFilter: { mode: 'sAppId', sAppId: SAPP_ID },
-      storage: { provider: (sid: string) => new IndexedDBRawStorage(this.mustHandle(sid)) },
-      network: { transports: [webSockets()], listenAddrs: [] },
-    };
+  /** A device invitation (owners only). */
+  inviteDevice() {
+    return this.running().createCadreInvitation();
+  }
 
-    log.data.info('[Cadre] starting CadreNode...');
-    this.node = new CadreNode(config);
-    await this.node.start();
-    log.data.info(`[Cadre] node started, peer=${this.node.peerId?.toString()}`);
+  /** Change the relays: the node is rebuilt with them. */
+  async setRelays(relayAddrs: string[]): Promise<void> {
+    const options = this.edge.options;
+    if (!options) throw new NotSetUpError();
+    this.books = null;
+    await this.edge.restart({ ...options, relayAddrs });
+    await this.publish();
+  }
 
-    // cadre-core ≥1.x derives founder-ness from the row's provenance (`FounderOwnerKey` /
-    // `FounderPeerId` — the publishing machine's owner key and peer id). We hand-build the row
-    // rather than publishing it on a control network, so it carries no provenance (null) — and
-    // null derives "joiner". Say so explicitly: the flag wins over the derivation (the
-    // documented hand-built-row path).
-    this.strand = await this.node.addStrand({
-      founder: true,
-      strandRow: { Id: strandId, MemberPrivateKey: null, Type: 'o', FounderOwnerKey: null, FounderPeerId: null },
-      sAppConfig: { id: SAPP_ID, version: SAPP_VERSION, schema: BONUM_SCHEMA_DDL, signature: '' },
+  private running(): CadreNode {
+    const node = this.edge.node;
+    if (!node) throw new Error('Sereus is not running on this browser.');
+    return node;
+  }
+
+  private async publish(): Promise<void> {
+    const status = this.edge.status;
+    const options = this.edge.options ?? (await this.edge.loadSavedStart().catch(() => undefined))?.options;
+    this.state.set({
+      status: !options && status.state === 'stopped' ? 'not-set-up' : status.state,
+      peerId: await this.edge.identityPeerId().catch(() => undefined),
+      partyId: options?.partyId,
+      owner: status.state === 'running' && status.owner === 'enrolled',
+      origin: options?.origin,
+      booksStrandId: options ? await this.recordedBooks().catch(() => undefined) : undefined,
+      relays: options?.relayAddrs ?? [],
+      error: status.state === 'failed' ? String((status as { error?: unknown }).error ?? 'failed') : undefined,
     });
-    log.data.info(`[Cadre] strand ready, database=${!!this.strand?.database}`);
-  }
-
-  getDatabase(): Database {
-    if (!this.strand?.database) throw new Error('Strand not initialized. Call ensureStarted() first.');
-    return this.strand.database.getDatabase();
   }
 
   async stop(): Promise<void> {
-    this.strand = null;
-    if (this.node) { await this.node.stop(); this.node = null; }
-    for (const h of this.handles.values()) { try { h.close(); } catch { /* ignore */ } }
-    this.handles.clear();
-    this.startPromise = null;
+    this.books = null;
+    await this.edge.stop();
   }
 }
 

@@ -127,3 +127,14 @@ Also ask whether replication sends one copy per block too (network amplification
 **Meanwhile:** smaller commits cut it roughly in proportion, but don't fix it. The real books stay on local stores;
 strand work continues on the small fixtures.
 **Scaling (1.27.0):** proofs ÷ block data = 1.4× with 1 index, 5.7× with 4, 11.7× with 8. Written by the generic `db-p2p` storage layer (`BlockStorage.saveBlockProof` → `KvRawStorage.putProof`), so every driver is affected, IndexedDB included.
+
+### S10 — The browser's edge-node platform isn't packaged  💡 (suggestion)
+cadre-core's `createEdgeNode` needs a platform: a key store, node-local records and raw storage per scope, plus
+transports. Sereus ships that for React Native as `@serfab/cadre-rn`, but for the browser it exists only inside
+`reference-app-web` (`web-edge-platform.ts`, `node-local-slots.ts`, `strand-storage.ts`, ~400 lines). Bonum copied it
+(`apps/web/src/lib/data/production/sereus/`, with attribution), as Sereus Chat's web target would. **Ask:** publish
+it as a package (`@serfab/cadre-web`?), so web apps don't each fork the reference app's storage names and durability
+choices.
+**Agreed with Kyle (2026-11-14): worth proposing.** When it is proposed, first survey the other `ser/` apps with web
+versions (erp is the prime candidate) for their own copies of this glue, and name in the proposal which apps should
+adopt the common module.
