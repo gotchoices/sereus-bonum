@@ -148,10 +148,11 @@ const relays: Command = async (ctx, args) => {
 const devices: Command = async (ctx) => {
   const rows = await withNode(ctx, async (node) => (await node.machines()).map((m, i) => ({
     // `trusted` is cadre-core's membership check, which is always false for this device itself: blank there, not "no".
-    row: i + 1, peerId: m.peerId, self: m.isSelf ? 'yes' : '', trusted: m.isSelf ? '' : m.trusted ? 'yes' : 'no', profile: m.profile ?? '',
+    row: i + 1, peerId: m.peerId, self: m.isSelf ? 'yes' : '', trusted: m.isSelf ? '' : m.trusted ? 'yes' : 'no',
+    kind: m.alwaysOn === null ? '' : m.alwaysOn ? 'always-on' : 'device',
     lastSeen: m.lastPublishedAt ? new Date(m.lastPublishedAt).toISOString() : '',
   })));
-  printRows(['row', 'peerId', 'self', 'trusted', 'profile', 'lastSeen'], rows, ctx.out);
+  printRows(['row', 'peerId', 'self', 'trusted', 'kind', 'lastSeen'], rows, ctx.out);
   return EXIT.ok;
 };
 

@@ -20,7 +20,7 @@ const storage = process.env.STORAGE === 'memory' ? new MemoryRawStorage() : new 
 const db = new Database();
 const strand = await connectToStrand(db, {
   strandId: randomUUID(), storage, transactor: process.env.TRANSACTOR ?? 'network',
-  schema: 'table Item (Id text primary key, Body text not null)',
+  schema: 'table Item (Id text primary key, Body text not null)', schemaVersion: 1,
 });
 const body = 'x'.repeat(200);
 const times = [];

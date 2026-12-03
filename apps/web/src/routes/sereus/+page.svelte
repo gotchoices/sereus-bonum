@@ -238,7 +238,7 @@
             {#each machines as m (m.peerId)}
               <tr>
                 <td><code title={m.peerId}>{short(m.peerId)}</code>{m.isSelf ? ' (this browser)' : ''}</td>
-                <td>{m.profile === 'storage' ? 'Always-on' : 'Occasional'}</td>
+                <td>{m.alwaysOn ? 'Always-on' : 'Occasional'}</td>
                 <td>{ago(m.lastPublishedAt)}</td>
               </tr>
             {/each}

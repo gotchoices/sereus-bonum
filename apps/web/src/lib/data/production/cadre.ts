@@ -10,13 +10,13 @@ import { decodeCadreInvitation, generateStrandMemberKey, type CadreMachine, type
 import { attachStrandWhenWritable, type EdgeNodeStatus, type EdgeJoinProgress } from '@serfab/cadre-core/edge-node';
 import type { Database } from '@quereus/quereus';
 import { writable, type Readable } from 'svelte/store';
-import { SAPP_ID, SAPP_VERSION, appSchemaDDL } from '@bonum/core';
+import { bonumSAppConfig } from '@bonum/core';
 import { log } from '$lib/logger';
 import { createWebEdgeNode } from './sereus/web-edge-platform';
 import { DB_PREFIX, closeStores } from './sereus/strand-storage';
 
 /** Bonum's app config for its strands: the schema in its strand form (core protocol/schema.ts). */
-const BONUM_SAPP = { id: SAPP_ID, version: SAPP_VERSION, schema: appSchemaDDL(), signature: '' };
+const BONUM_SAPP = bonumSAppConfig();
 /** Node-local record of this party's books strand id. */
 const booksKey = (partyId: string) => `bonum.books.${partyId}`;
 /** How long a joining browser waits for the cadre to offer the party's books. */

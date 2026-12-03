@@ -14,7 +14,7 @@ const dir = mkdtempSync(join(tmpdir(), 'block-sizes-'));
 const storage = new FileRawStorage(dir);
 const db = new Database();
 const strand = await connectToStrand(db, { strandId: randomUUID(), storage, transactor: process.env.TRANSACTOR ?? 'network',
-  schema: 'table Item (Id text primary key, Body text not null)' });
+  schema: 'table Item (Id text primary key, Body text not null)', schemaVersion: 1 });
 const perCommit = Math.round((mib * 1024 * 1024) / 1024 / commits), body = 'x'.repeat(984);
 for (let c = 0; c < commits; c++) {
   await db.exec('begin');

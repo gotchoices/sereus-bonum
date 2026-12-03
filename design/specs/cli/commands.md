@@ -141,7 +141,7 @@ snapshot doesn't change.
 | Command | Does |
 |---|---|
 | `found <name>` | Found a strand for these books, seeded with the base catalog. An explicit act, done once |
-| `devices` | Your cadre's machines: `row  peerId  self  trusted  profile  lastSeen` (`trusted` is blank for this device itself) |
+| `devices` | Your cadre's machines: `row  peerId  self  trusted  kind  lastSeen`, kind `always-on` or `device` (`trusted` is blank for this device itself) |
 | `invite-device [--uses <n>] [--hours <h>]` | Print a device invitation (one use, 24 hours by default) for another of your devices to join your cadre. This device must be reachable (`listen` or a relay), and online when it is redeemed |
 | `owner-keys` | List the party's owner keys: `row  key  label  heldHere  trusted`. Later: `export` / `import` |
 | `listen [<multiaddr>… \| none]` | Where this device accepts connections, e.g. `/ip4/0.0.0.0/tcp/4002/ws`. Without one, other devices reach it only through a relay |

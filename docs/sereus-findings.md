@@ -46,15 +46,21 @@ ad-hoc quoomb use only.
 `composeStrand` passes no private key to `createLibp2pNode`. That is harmless for a scratch session.
 It matters if quoomb were used as a long-lived strand peer.
 
-### S6 — Materialized views can't be stored on Optimystic tables  🔎 (related upstream: [optimystic#58](https://github.com/gotchoices/Optimystic/issues/58), open: an MV over an Optimystic table is maintained only for local writes)
+### S6 — Materialized views can't be stored on Optimystic tables  🔎 (related upstream: [optimystic#58](https://github.com/gotchoices/Optimystic/issues/58), ✅ fixed in 1.28: an MV over an Optimystic table now follows other members' commits)
 `optimystic-module` has no `getBackingHost`, so an MV over strand tables falls back to memory and is
 rebuilt each session. Unverified: whether a memory MV picks up writes that arrive from other members.
 Bonum's balance sheet on p2p already falls back to its brute-force path (the p2p smoke logs it).
 Directly relevant to report speed on the strand.
+**Update (optimystic 1.29.1, 2026-11-24):** #58 is fixed: the plugin rebuilds every MV over a table
+(`refresh materialized view`) when another machine's commit arrives, after the running statement
+(plugin README § *Materialized views over Optimystic tables*). The view is still kept in memory
+(still no `getBackingHost`), so it is rebuilt at each start and in full on each remote commit. For Bonum's
+monthly balance MV that is a full pass over the entries per arriving commit; measure it before declaring the MV in
+the strand schema.
 
 ## Reproduced / filed
 
-### S7 — A transaction over 7.5 MiB fails late, and sometimes with the wrong error  📮 [optimystic#61](https://github.com/gotchoices/Optimystic/issues/61)
+### S7 — A transaction over 7.5 MiB fails late, and sometimes with the wrong error  ✅ [optimystic#61](https://github.com/gotchoices/Optimystic/issues/61) (fixed in 1.28)
 **Seen:** `bonum sync` mirroring Kyle.gnucash (18,414 txns, ~56k rows, one SQL transaction) into a solo strand ran
 for 4 min 23 s of CPU, peaked at 3.3 GB RSS, then failed with `BlockTooLargeError` (a 9.2 MB block).
 **The contract (fine):** Optimystic caps a transaction's pend, and any block, at 7.5 MiB (`MAX_TRANSACTION_BYTES`,
@@ -77,8 +83,11 @@ for the whole transaction (a 100 ms timer never fired during 10–20 s runs).
 an early size check while staging; document the ~2.2× encoding factor.
 **Meanwhile:** the engine splits bulk writes on strand stores into commits of whole transactions (each with all its
 entries, so every commit leaves the books balanced).
+**Fixed (optimystic 1.29.1, re-run 2026-11-24):** 4 MiB still gives `TransactionTooLargeError` at commit; 10 MiB now
+fails **while staging** ("insert failed: the transaction staged so far encodes to at least 7864670 bytes … split
+it"), after 4 s and 0.5 GB instead of a late `BlockTooLargeError`. Bonum keeps its batching: the limit is the contract.
 
-### S8 — FileRawStorage: the commit that crosses `checkpointBytes` waits for the whole checkpoint  📮 [optimystic#62](https://github.com/gotchoices/Optimystic/issues/62)
+### S8 — FileRawStorage: the commit that crosses `checkpointBytes` waits for the whole checkpoint  ✅ [optimystic#62](https://github.com/gotchoices/Optimystic/issues/62) (fixed in 1.28; the issue is still open)
 **Diagnosed (2026-11-13, optimystic 1.27.0):** the stall follows the write log's checkpoint. There's none on
 `MemoryRawStorage`, and it is the same with `transactor: 'local'`. It moves with `checkpointBytes` (16 MiB default →
 every ~38 commits; 4 MiB → shorter and ~4× as often; 64 MiB → none within 120 commits, but commits slow to 1–1.7 s as
@@ -100,8 +109,10 @@ timeout (a peer or cohort lookup on a node with no peers?). Measured on a loaded
 Commits 2–4 of some runs also wait ~2 s each.
 **Ask:** what does a solo node's commit wait for there? A single-member cohort should commit without a network wait.
 **Meanwhile:** nothing to do in Bonum. It adds seconds to large syncs.
+**Fixed (optimystic 1.29.1, re-run 2026-11-24):** `commit-latency.mjs 60 50`: median 145 ms, p90 197 ms, max 289 ms,
+no commit over 2 s (was 4–9 s stalls). The issue is still open upstream; say so on it when convenient.
 
-### S9 — Every block a commit touches stores its own full copy of the commit's proof  📮 [optimystic#60](https://github.com/gotchoices/Optimystic/issues/60)
+### S9 — Every block a commit touches stores its own full copy of the commit's proof  ✅ [optimystic#60](https://github.com/gotchoices/Optimystic/issues/60) (fixed in 1.28)
 **Seen:** mirroring Kyle.gnucash into a solo strand in batched commits (~1 MiB of rows each; 18,414 txns / 38,310
 entries; Bonum's tables carry 16 secondary indexes). Stopped after 10 of 15 commits at **7.0 GB** on disk, growing
 faster with each commit (0.8 → 1.9 GB per commit). The same book in the LevelDB store, with a second 11k-txn book,
@@ -127,6 +138,11 @@ Also ask whether replication sends one copy per block too (network amplification
 **Meanwhile:** smaller commits cut it roughly in proportion, but don't fix it. The real books stay on local stores;
 strand work continues on the small fixtures.
 **Scaling (1.27.0):** proofs ÷ block data = 1.4× with 1 index, 5.7× with 4, 11.7× with 8. Written by the generic `db-p2p` storage layer (`BlockStorage.saveBlockProof` → `KvRawStorage.putProof`), so every driver is affected, IndexedDB included.
+**Fixed (optimystic 1.29.1, re-run 2026-11-24):** the repro's proofs went 24.4 MB → 0.1 MB (one commit-proof per
+commit, a small reference per block). **The real book now fits:** Kyle.gnucash mirrored whole into a fresh solo strand
+(15 commits) in 61 min, **986 MB** on disk (blocks 320 MB, actions 314 MB, the rest small files), 1.9 GB peak RSS;
+reads back correctly, and a re-sync of the unchanged file is skipped. Still ~25× the LevelDB store, and slow to
+write on this Mac (S11).
 
 ### S10 — The browser's edge-node platform isn't packaged  💡 (suggestion)
 cadre-core's `createEdgeNode` needs a platform: a key store, node-local records and raw storage per scope, plus
@@ -144,3 +160,16 @@ UI has no Sereus dependencies; chat has no web target yet. So for the browser mo
 swap its copy) and chat's planned web target. **A second candidate surfaced:** a common *Node* host (cadre-core node
 over cadre-core's file stores, owner genesis, closing block stores on stop). Bonum's CLI (`apps/cli/src/node.ts`),
 chat's serchat (`apps/cli/src/host.ts`) and erp's server each build one today. Worth proposing together.
+
+### S11 — FileRawStorage writes a commit's files one at a time  🔎 (not filed; measure on Linux first)
+**Seen (optimystic 1.29.1, 2026-11-24):** mirroring Kyle.gnucash into a solo strand now fits on disk (S9 fixed), but
+each ~1 MiB commit still takes minutes at 1–5% CPU. `node test/stack/commit-fsyncs.mjs 500 4 1` with `FSOPS=1`
+(bare stack, either transactor) shows where the time goes: a 500-row commit (72 block files) took 20 s, of which
+`writeFile` 432× = 15 s and `mkdir` 432× = 3.8 s, all in sequence; fsync only 6× = 0.3 s; CPU 0.9 s. The loop is
+`FileWriteLog.applyBatch`: `mkdir` then `writeFile` for each entry, awaited one by one.
+**But it's mostly this Mac:** a plain `mkdir` + `writeFile` of 8 KB costs 22–38 ms here in sequence (4.9–9 ms when
+issued concurrently), where a typical Linux SSD takes well under 1 ms. So commit time ≈ files written × per-file
+latency, and this machine's latency is unusually high. On the Linux server the same commit should take seconds.
+**Possible ask, if Linux is slow too:** apply a batch's entries concurrently (bounded), and skip `mkdir` for
+directories already known to exist; 4–5× here.
+**Meanwhile:** nothing in Bonum. Measure the mirror on the Linux server before filing.

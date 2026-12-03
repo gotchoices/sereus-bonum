@@ -16,12 +16,12 @@ import { FileStrandNetworkStateStore } from '@serfab/cadre-core/strand-network-s
 import { FileRawStorage } from '@optimystic/db-p2p-storage-fs';
 import { webSockets } from '@libp2p/websockets';
 import { circuitRelayTransport } from '@libp2p/circuit-relay-v2';
-import { SAPP_ID, SAPP_VERSION, appSchemaDDL } from '@bonum/core';
+import { SAPP_ID, bonumSAppConfig } from '@bonum/core';
 import { CliError, EXIT } from './errors.js';
 import { note } from './output.js';
 
 /** Bonum's app config for every strand it attaches: the schema in its strand form (protocol/schema.ts). */
-export const BONUM_SAPP = { id: SAPP_ID, version: SAPP_VERSION, schema: appSchemaDDL(), signature: '' };
+export const BONUM_SAPP = bonumSAppConfig();
 
 export interface NodeOptions {
   /** The profile folder: keys/, node/ and blocks/ live under it. */
@@ -38,10 +38,10 @@ export interface NodeOptions {
    */
   joined: boolean;
   /**
-   * The node profile it publishes: `storage` for the always-on member (`bonum serve`), `transaction` for a one-shot
-   * command. Other devices show it as the machine's kind (Settings → Sereus → My devices).
+   * Its node class: `server` for the always-on member (`bonum serve`), `device` for a one-shot command. Other devices
+   * show it as the machine's kind (Settings → Sereus → My devices).
    */
-  profile?: 'storage' | 'transaction';
+  nodeClass?: 'server' | 'device';
 }
 
 export class CliNode {
@@ -73,7 +73,7 @@ export class CliNode {
       keyStore: this.keyStore,
       identityKeyId: DEFAULT_IDENTITY_KEY_ID,
       controlNetwork: { partyId, bootstrapNodes: [] },
-      profile: this.opts.profile ?? 'transaction',
+      nodeClass: this.opts.nodeClass ?? 'device',
       storage: {
         provider: (scope: string) => {
           const store = new FileRawStorage(join(dir, 'blocks', scope));

@@ -4,10 +4,10 @@ This sets up the `bonum` command on an always-on Linux machine (a home server) a
 running under systemd, kept in step with your GnuCash files by cron. A browser on your laptop then joins the same
 cadre and shows the same books. Commands and options: [design/specs/cli/commands.md](../design/specs/cli/commands.md).
 
-> **Use a small book for now.** Books on a strand take far more disk than they should
-> ([optimystic#60](https://github.com/gotchoices/Optimystic/issues/60)): a book of ~18k transactions would need
-> ~19 GB. A book of a few hundred transactions is fine. Your large books can stay on a local profile meanwhile
-> (`bonum init`, without `--strand`), which works the same way except that no other device can see it.
+> **Large books: expect a slow first sync.** A book of ~18k transactions takes about 1 GB on a strand, and its first
+> sync took an hour on a Mac with slow file creation (see S11 in [sereus-findings.md](./sereus-findings.md)); a Linux
+> SSD should be much faster. Later syncs write only what changed, and an unchanged file is skipped. To try a small
+> book first, list just that one in `books.yaml`.
 
 ## How it fits together
 

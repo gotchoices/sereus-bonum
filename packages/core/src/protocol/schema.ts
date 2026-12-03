@@ -6,7 +6,8 @@ export { SCHEMA_QSQL };
 /**
  * Bump when schema.qsql changes. A LOCAL store stamped with a different version is dropped and rebuilt from
  * the DDL (data discarded; re-import). A strand never discards data: its changes must be additive
- * (docs/app-family.md § The host).
+ * (docs/app-family.md § The host). It is also the sApp's `schemaVersion` (protocol/index.ts): a strand refuses an
+ * app whose version is below the newest one applied to it.
  */
 export const SCHEMA_VERSION = 10;
 

@@ -497,6 +497,30 @@ See `docs/quereus-perf.md` (design) + filed upstream reports in `tmp/`.
   (tripwires unchanged), e2e 4/4, unit 102, check/build; p2p boot + import + ledger + reload/persist. Notable 4.26/5.0
   fixes we inherit: overlapping statements could lose a write that reported success; `apply schema` reliability;
   `db.close()` now waits for running statements.
+- ✅ **Stack → Sereus 1.24 / optimystic 1.29.1 / quereus 5.6.1 (2026-11-24).** cadre-core and quereus-plugin-sereus
+  1.24.0; fret 1.3.0 and libp2p unchanged. cadre-core now brings `@libp2p/webrtc` (with the native
+  `node-datachannel`), loaded only by a node that asks for WebRTC: Bonum's CLI doesn't, and the browser glue keeps its
+  own transport list. Code changes:
+  - **App schema version.** An sApp now declares `schemaVersion` (a whole number ≥ 1); a strand refuses an app older
+    than the highest version applied to it. `@bonum/core` exports `bonumSAppConfig()` with
+    `APP_SCHEMA_VERSION = SCHEMA_VERSION` (10), used by the CLI and the web app. **Rule: bump `SCHEMA_VERSION` with
+    every schema change**, or the devices of a cadre can't tell old apps from new.
+  - **Node classes.** `profile: 'transaction'|'storage'` → `nodeClass: 'device'|'server'` (`serve` is `server`);
+    a machine's `profile` → `alwaysOn`. `devices` shows `always-on`/`device`; the Sereus screen Always-on/Occasional.
+  - The `test/stack` repros pass `schemaVersion: 1`. `proof-copies.mjs` also prints per-commit timing and disk use
+    by kind; new `commit-fsyncs.mjs` counts a commit's fsyncs and (`FSOPS=1`) its file operations.
+
+  **Verified:** core 98 and CLI 6 tests; web unit 22, e2e 4/4, regression 7/7 (**every tripwire still holds**: no
+  workaround retires on 5.6.1); check and build (single stack copy); p2p smoke; cadre-join smoke (both acts);
+  `BONUM_STRAND_TEST=1` two-device test. **Old data:** a LevelDB profile and a strand profile written by the
+  previous stack both open and accept writes on 1.24, the strand one alone (no other member needed).
+  **Upstream fixes now in hand** (details in [sereus-findings.md](./sereus-findings.md)): S9/#60 proofs stored once
+  (repro: proofs 24.4 MB → 0.1 MB); S7/#61 oversized transactions refused while staging; S8/#62 no checkpoint
+  stalls (max commit 289 ms); S6/#58 MVs follow other members' commits (still in memory, rebuilt in full).
+  **Kyle's real book now fits on a strand:** Kyle.gnucash (18,414 txns) mirrored into a fresh solo strand in 61 min,
+  986 MB on disk (the old stack projected ~19 GB), 1.9 GB peak RSS; it reads back right and re-syncs as unchanged.
+  **New candidate S11:** a big commit on this Mac is slow because each file the store writes costs 22–38 ms here
+  and they're written one at a time; to be measured on the Linux server before anything is filed.
 
 ### G. Housekeeping
 - ✅ **`getTransactions(limit)` uses the bounded index walk (quereus 5.4, schema v9, 2026-11-11).** `DISTINCT` is
