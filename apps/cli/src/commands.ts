@@ -122,12 +122,18 @@ async function withNode<T>(ctx: Context, fn: (node: CliNode, json: ReturnType<Pr
 const listen: Command = async (ctx, args) => {
   const json = ctx.profile.read();
   if (json.store !== 'strand') throw new CliError(EXIT.error, 'listen is for strand profiles');
-  if (args.length) {
-    json.listen = args[0] === 'none' ? [] : args;
-    ctx.profile.write(json);
+  const { values, positionals } = parseArgs({ args, allowPositionals: true, options: { 'strand-port': { type: 'string' } } });
+  if (positionals.length) json.listen = positionals[0] === 'none' ? [] : positionals;
+  if (values['strand-port'] !== undefined) {
+    const port = values['strand-port'] === 'none' ? undefined : Number(values['strand-port']);
+    if (port !== undefined && !(Number.isInteger(port) && port >= 1 && port <= 65535)) throw usage('--strand-port takes a port number (1-65535) or none');
+    json.strandPort = port;
   }
-  printRows(['multiaddr'], (json.listen ?? []).map((multiaddr) => ({ multiaddr })), ctx.out);
-  if (!json.listen?.length) note('not listening: other devices can reach this one only through a relay. Set one, e.g.: bonum listen /ip4/0.0.0.0/tcp/4002/ws');
+  if (positionals.length || values['strand-port'] !== undefined) ctx.profile.write(json);
+  const rows = (json.listen ?? []).map((address) => ({ kind: 'listen', address }));
+  if (json.strandPort) rows.push({ kind: 'strandPort', address: String(json.strandPort) });
+  printRows(['kind', 'address'], rows, ctx.out);
+  if (!json.listen?.length) note('not listening: other devices can reach this one only through a relay. Set one, e.g.: bonum listen /ip4/0.0.0.0/tcp/4002/ws --strand-port 4003');
   return EXIT.ok;
 };
 
@@ -535,7 +541,7 @@ export const COMMANDS: Record<string, { run: Command; help: string }> = {
   'invite-device': { run: inviteDevice, help: 'invite-device [--uses n] [--hours h]  invite another device into this cadre' },
   devices: { run: devices, help: 'devices                       the machines of this cadre' },
   'owner-keys': { run: ownerKeys, help: 'owner-keys [export|import]    the party\'s owner keys; export or import this device\'s' },
-  listen: { run: listen, help: 'listen [<multiaddr>… | none]  where this device accepts connections' },
+  listen: { run: listen, help: 'listen [<multiaddr>… | none] [--strand-port n|none]  where this device accepts connections' },
   relays: { run: relays, help: 'relays [add|remove <addr>]    relays this device uses to be reachable' },
   serve: { run: serve, help: 'serve                         keep this device online; runs this profile\'s other commands' },
   service: { run: service, help: 'service [--system] [--user u] print a systemd unit (bonum@<profile>)' },

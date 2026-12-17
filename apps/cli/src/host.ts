@@ -112,7 +112,7 @@ export async function openBooks(profile: Profile, opts: OpenOptions = {}): Promi
 export function nodeFor(profile: Profile, waitSeconds = 30, nodeClass: 'server' | 'device' = 'device'): CliNode {
   const json = profile.read();
   return new CliNode({
-    dir: profile.dir, partyId: json.partyId!, relays: json.relays ?? [], listen: json.listen ?? [],
+    dir: profile.dir, partyId: json.partyId!, relays: json.relays ?? [], listen: json.listen ?? [], strandPort: json.strandPort,
     waitMs: waitSeconds * 1000, joined: !!json.joined, nodeClass,
   });
 }

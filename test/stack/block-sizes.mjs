@@ -7,11 +7,11 @@ import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { Database } from '@quereus/quereus';
 import { connectToStrand } from '@serfab/quereus-plugin-sereus';
-import { FileRawStorage } from '@optimystic/db-p2p-storage-fs';
+import { fileNodeStorage } from '@optimystic/db-p2p-storage-fs';
 
 const mib = Number(process.argv[2] ?? 3.5), commits = Number(process.argv[3] ?? 1);
 const dir = mkdtempSync(join(tmpdir(), 'block-sizes-'));
-const storage = new FileRawStorage(dir);
+const storage = fileNodeStorage(dir);
 const db = new Database();
 const strand = await connectToStrand(db, { strandId: randomUUID(), storage, transactor: process.env.TRANSACTOR ?? 'network',
   schema: 'table Item (Id text primary key, Body text not null)', schemaVersion: 1 });

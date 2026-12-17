@@ -1,4 +1,4 @@
-// Adapted from Sereus reference-app-web (sereus/packages/reference-app-web/src/lib, MIT, 2026-11-03). Generic browser
+// Adapted from Sereus reference-app-web (sereus/packages/reference-app-web/src/lib, MIT; in step with sereus v2.5.0). Generic browser
 // platform glue for cadre-core's edge node, which Sereus ships packaged for React Native (@serfab/cadre-rn) but not for the
 // web; see docs/sereus-findings.md S10. Keep in step with upstream when it changes.
 /**

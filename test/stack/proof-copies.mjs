@@ -11,14 +11,14 @@ import { join } from 'node:path';
 import { randomUUID, createHash } from 'node:crypto';
 import { Database } from '@quereus/quereus';
 import { connectToStrand } from '@serfab/quereus-plugin-sereus';
-import { FileRawStorage } from '@optimystic/db-p2p-storage-fs';
+import { fileNodeStorage } from '@optimystic/db-p2p-storage-fs';
 
 const [commits = 5, perCommit = 500, indexes = 4] = process.argv.slice(2).map(Number);
 const cols = Array.from({ length: indexes }, (_, i) => `C${i}`);
 const schema = `table Item (Id text primary key, ${cols.map((c) => `${c} text not null`).join(', ')}, Body text not null); `
   + cols.map((c) => `index Item_${c} on Item (${c})`).join('; ');
 const dir = mkdtempSync(join(tmpdir(), 'bonum-proof-copies-'));
-const storage = new FileRawStorage(dir);
+const storage = fileNodeStorage(dir);
 const db = new Database();
 const strand = await connectToStrand(db, { strandId: randomUUID(), storage, transactor: process.env.TRANSACTOR ?? 'network', schema, schemaVersion: 1 });
 for (let c = 0; c < commits; c++) {

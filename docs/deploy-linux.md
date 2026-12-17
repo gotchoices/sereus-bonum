@@ -4,10 +4,9 @@ This sets up the `bonum` command on an always-on Linux machine (a home server) a
 running under systemd, kept in step with your GnuCash files by cron. A browser on your laptop then joins the same
 cadre and shows the same books. Commands and options: [design/specs/cli/commands.md](../design/specs/cli/commands.md).
 
-> **Large books: expect a slow first sync.** A book of ~18k transactions takes about 1 GB on a strand, and its first
-> sync took an hour on a Mac with slow file creation (see S11 in [sereus-findings.md](./sereus-findings.md)); a Linux
-> SSD should be much faster. Later syncs write only what changed, and an unchanged file is skipped. To try a small
-> book first, list just that one in `books.yaml`.
+> **Large books: expect a slow first sync.** A book of ~18k transactions takes about 1 GB on a strand and about
+> 2.6 GB of memory while its first sync runs, which took 31 minutes on a Mac. Later syncs write only what changed,
+> and an unchanged file is skipped. To try a small book first, list just that one in `books.yaml`.
 
 ## How it fits together
 
@@ -37,7 +36,7 @@ bonum --help                            # ~/.local/bin must be on your PATH
 
 ```sh
 bonum -p home init --strand                         # a new party, with this server as its owner
-bonum -p home listen /ip4/0.0.0.0/tcp/4002/ws       # accept connections on the LAN (pick a port per profile)
+bonum -p home listen /ip4/0.0.0.0/tcp/4002/ws --strand-port 4003   # accept connections on the LAN (two ports per profile)
 bonum -p home found "Home books"                    # this party's books (a closed strand)
 $EDITOR ~/.bonum/home/books.yaml                    # your GnuCash files, one entity each (see below)
 bonum -p home sync                                  # the first sync
@@ -53,7 +52,8 @@ books:
     mode: mirror        # default: Bonum follows GnuCash exactly, deletions included
 ```
 
-Open the port on the LAN if a firewall is on, e.g. `sudo ufw allow from 192.168.0.0/16 to any port 4002 proto tcp`.
+The first port is the cadre's (joining, devices); the second carries the books themselves. Open both on the LAN if a
+firewall is on, e.g. `sudo ufw allow from 192.168.0.0/16 to any port 4002:4003 proto tcp`.
 
 ## 3. Run it as a service
 
@@ -79,7 +79,7 @@ sudo systemctl enable --now bonum@home
 ```
 
 More profiles are more instances of the same unit: `systemctl --user enable --now bonum@business` (each with its own
-`listen` port).
+`listen` and `--strand-port` ports).
 
 The unit names the Node binary and the CLI by absolute path (as they were when `bonum service` ran). Re-run
 `bonum service` after moving either, or after upgrading Node to a different path.
@@ -117,12 +117,23 @@ devices** then lists the server as *Always-on* and the browser as *this browser*
 Changes flow both ways: an entity or transaction added in the browser reaches the server's copy, and each sync from
 GnuCash reaches the browser.
 
+## Upgrading
+
+Every device of a cadre must run the same build: transactions carry the exact database engine version, and a device
+on another version refuses them. Upgrade the server and the laptop together, then reload every open browser tab:
+
+```sh
+cd ~/bonum && git pull && yarn install && yarn cli --version && systemctl --user restart bonum@home   # server
+git pull && yarn install && (cd apps/web && yarn install)                                           # laptop
+```
+
 ## Troubleshooting
 
 | Symptom | Check |
 |---|---|
-| Join says "Couldn't reach your device" | The service is running (`systemctl --user status bonum@home`); the port is open; the invitation was minted after `listen` was set (the invitation carries the server's addresses) |
+| Join says "Couldn't reach your device" | The service is running (`systemctl --user status bonum@home`); both ports are open; the invitation was minted after `listen` was set (the invitation carries the server's addresses) |
+| The browser joined but says the books are still arriving, or none of your devices holding them is reachable | The strand port (`--strand-port`) is open in the firewall, and the service was restarted after setting it |
 | `bonum` says the profile "is in use by another bonum process" | A `serve` that isn't answering its socket. `systemctl --user restart bonum@home` |
-| Changed `listen` or `relays` | Restart the service: the node reads them at start |
+| Changed `listen`, `--strand-port` or `relays` | Restart the service: the node reads them at start |
 | Browser shows "This invitation has expired or was already used" | Mint a new one: invitations are single-use and last 24 hours |
 | Start over on the laptop | Settings → Sereus → **Remove this browser's copy** (the server keeps everything) |

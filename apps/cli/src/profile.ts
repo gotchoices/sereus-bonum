@@ -15,6 +15,8 @@ export interface ProfileJson {
   strandName?: string;
   relays?: string[];
   listen?: string[];
+  /** The one WebSocket port every strand node of this device listens on (`listen --strand-port`); unset, each picks its own. */
+  strandPort?: number;
   /** Joined an existing party by device invitation (rather than founding one): never runs owner genesis. */
   joined?: boolean;
 }

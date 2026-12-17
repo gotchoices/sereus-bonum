@@ -521,6 +521,37 @@ See `docs/quereus-perf.md` (design) + filed upstream reports in `tmp/`.
   986 MB on disk (the old stack projected ~19 GB), 1.9 GB peak RSS; it reads back right and re-syncs as unchanged.
   **New candidate S11:** a big commit on this Mac is slow because each file the store writes costs 22–38 ms here
   and they're written one at a time; to be measured on the Linux server before anything is filed.
+- ✅ **Stack → Sereus 2.5 / optimystic 1.34.0 / quereus 6.3.0 (2026-12-16).** Straight from 1.24 (2.0.0 alone would
+  have locked pre-2.0 closed strands out of their own machines; 2.1 repairs them). libp2p 3.5.6 / interface 3.4.0, the
+  other `@libp2p/*` bumped and deduped (two `peer-collections` copies broke the web typecheck). No data migration:
+  Kyle chose a clean re-import over carrying 1.24 data. Code changes:
+  - **Node storage (1.25).** The CLI node opens each scope with `fileNodeStorage(blocks/<scope>)` (blocks, key-value
+    records and blob pieces in one) and closes it after the node stops. The browser glue is re-synced with
+    reference-app-web v2.5.0 (`indexedDbNodeStorage`; the offline journal is that storage's `kv`), keeping our
+    adaptations (database prefix, storage id, no WebRTC, unsigned schemas).
+  - **Reachability.** `bonum listen <addr> --strand-port <n>`: one fixed WebSocket port for every strand node of the
+    device (2.2's shared strand port), so the server's firewall can open it; without it, each strand's port is now
+    remembered across restarts (`FileStrandListenPortStore`). `deploy-linux.md` opens two ports.
+  - **Joins (2.0/2.1).** Attaching can now fail with `StrandSeatUnobtainableError` (its message says who must do
+    what) or time out in a named phase (`awaiting-member`, `first-sync`, `seat`). The CLI and the Sereus screen word
+    each; the screen also words every invitation refusal code, as the reference app does.
+  - Repros use `fileNodeStorage`/`memoryNodeStorage`; new `file-create-cost.mjs` probe.
+  - **Gotcha:** `tsc -b` didn't notice the dependency bump and reported the CLI clean; `tsc -b --force` found the
+    removed storage option. Force the build after every stack bump.
+
+  **Verified:** core 196, CLI 6 (one run failed once under load, then passed 4×), web unit 22, e2e 4/4, regression 7/7
+  (every tripwire still holds: no workaround retires on 6.3), check, build; p2p smoke; cadre-join smoke (both acts);
+  `BONUM_STRAND_TEST=1` two-device test; a second profile joins a server on a fixed strand port and its write reaches
+  the server after a restart. **Operational rule:** transactions carry the exact engine version (`quereus@6.3.0`), so
+  every device of a cadre must run the same build (`deploy-linux.md` § Upgrading).
+  **Kyle's real book on the new stack:** a fresh strand mirror of Kyle.gnucash (18,414 txns) took **31 min** (61 on
+  1.24, partly a loaded disk then), 1.0 GB on disk (unchanged), 2.6 GB peak RSS (was 1.9); reads back right and
+  re-syncs as unchanged. Opening it costs ~20 s per one-shot command (7 s before), which `serve` avoids.
+  **#62 rerun done** (sereus-findings S8): a checkpoint that falls behind still slows ~12 commits to 1–2.5 s at the
+  default size; a reply is drafted for Kyle's approval. **S11 withdrawn as a bottleneck:** the November disk was loaded.
+  **What 2.5 offers next** (not adopted yet): blob columns (attachments such as receipt scans), party-private
+  control-database extensions, invitation readiness for the invite screen, and `@serfab/cadre-client` for the
+  Sereus screen.
 
 ### G. Housekeeping
 - ✅ **`getTransactions(limit)` uses the bounded index walk (quereus 5.4, schema v9, 2026-11-11).** `DISTINCT` is

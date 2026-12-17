@@ -77,13 +77,34 @@
     }
   }
 
-  /** What a failed join means for the person, and what to do next. */
+  const SPENT = 'This invitation has expired or was already used. Ask your other device for a new one (bonum invite-device).';
+  const UNREACHABLE = "Couldn't reach your device. It must be online (bonum serve) and reachable from this browser.";
+  const TRY_AGAIN = 'Your device could not answer just now. Try again in a moment.';
+  /** cadre-core's invitation refusals (CadreInviteRejectedError.code), as the reference app words them. */
+  const REJECTION_TEXT: Record<string, string> = {
+    'invite-spent': SPENT,
+    'invite-invalid': 'This invitation is not valid for this browser. Ask your other device for a new one.',
+    'party-mismatch': 'This invitation is for a different cadre than the one this browser belongs to.',
+    'issuer-unknown': "Your device doesn't know the owner who issued this invitation yet. Try again shortly.",
+    'control-data-unreachable': "Your device can't read part of your cadre's records. Try again when another of your devices is online.",
+  };
+
+  /** What a failed join means for the person, and what to do next. Matched by name, so this page needn't load cadre-core. */
   function explainJoinError(e: unknown): string {
-    const err = e as { name?: string; code?: string; message?: string };
+    const err = e as { name?: string; code?: string; message?: string; phase?: string };
+    if (err.name === 'CadreInviteRejectedError') return REJECTION_TEXT[err.code ?? ''] ?? TRY_AGAIN;
+    if (err.name === 'CadreInviteUnreachableError') return UNREACHABLE;
+    // Joined the cadre, but the books' strand refuses this device a seat: the error carries what somebody has to do.
+    if (err.name === 'StrandSeatUnobtainableError') return `This browser joined, but can't write the books: ${err.message}`;
+    if (err.name === 'StrandAwaitingFirstSyncError') {
+      return err.phase === 'awaiting-member'
+        ? 'This browser joined, but none of your devices holding the books is reachable. Is it online (bonum serve)?'
+        : 'This browser joined, and the books are still arriving. Reload in a little while.';
+    }
     const text = `${err.name ?? ''} ${err.code ?? ''} ${err.message ?? ''}`;
-    if (/spent|expired|used/i.test(text)) return 'This invitation has expired or was already used. Ask your other device for a new one (bonum invite-device).';
-    if (/Unreachable|TimeoutError|timed? ?out|aborted/i.test(text)) return "Couldn't reach your device. It must be online (bonum serve) and reachable from this browser.";
-    if (/another party|different cadre|wrong party/i.test(text)) return 'This invitation is for a different cadre than the one this browser belongs to.';
+    if (/spent|expired|used/i.test(text)) return SPENT;
+    if (/Unreachable|TimeoutError|timed? ?out|aborted/i.test(text)) return UNREACHABLE;
+    if (/another party|different cadre|wrong party/i.test(text)) return REJECTION_TEXT['party-mismatch'];
     if (/prefix|decode|base64|shape|version/i.test(text)) return "That doesn't look like a device invitation. Copy the whole text, starting with sereus-invite:.";
     return err.message ?? String(e);
   }

@@ -5,6 +5,7 @@
 import { join } from 'node:path';
 import {
   CadreNode, DEFAULT_IDENTITY_KEY_ID, generateStrandMemberKey, decodeCadreInvitation, exportOwnerKey, importOwnerKeyInto,
+  StrandSeatUnobtainableError, StrandAwaitingFirstSyncError,
   type CadreNodeConfig, type StrandInstance, type CadreMachine, type CadreOwnerKey,
 } from '@serfab/cadre-core';
 import { FileKeyStore } from '@serfab/cadre-core/key-store-file';
@@ -13,7 +14,10 @@ import { FileTrustedOwnerStore } from '@serfab/cadre-core/trusted-owner-store-fi
 import { FileBootstrapPeerStore } from '@serfab/cadre-core/bootstrap-peer-store-file';
 import { FileEnrolledMachineStore } from '@serfab/cadre-core/enrolled-machine-store-file';
 import { FileStrandNetworkStateStore } from '@serfab/cadre-core/strand-network-state-file';
-import { FileRawStorage } from '@optimystic/db-p2p-storage-fs';
+import { FileStrandListenPortStore } from '@serfab/cadre-core/strand-listen-port-store-file';
+import { createSharedStrandWsListener } from '@serfab/cadre-core/strand-shared-ws';
+import { fileNodeStorage } from '@optimystic/db-p2p-storage-fs';
+import type { OpenNodeStorage } from '@optimystic/db-p2p';
 import { webSockets } from '@libp2p/websockets';
 import { circuitRelayTransport } from '@libp2p/circuit-relay-v2';
 import { SAPP_ID, bonumSAppConfig } from '@bonum/core';
@@ -42,6 +46,8 @@ export interface NodeOptions {
    * show it as the machine's kind (Settings → Sereus → My devices).
    */
   nodeClass?: 'server' | 'device';
+  /** The one WebSocket port all this device's strand nodes listen on (`listen --strand-port`); unset, each picks its own. */
+  strandPort?: number;
 }
 
 export class CliNode {
@@ -51,7 +57,7 @@ export class CliNode {
    * and flushes on a timer, so a store left open loses its last writes when the process exits (measured by
    * Sereus Chat: test/stack/offline-restart-hides-peer-rows.mjs).
    */
-  private readonly stores: FileRawStorage[] = [];
+  private readonly stores: OpenNodeStorage[] = [];
   private readonly keyStore: FileKeyStore;
   owner = false;
 
@@ -75,8 +81,9 @@ export class CliNode {
       controlNetwork: { partyId, bootstrapNodes: [] },
       nodeClass: this.opts.nodeClass ?? 'device',
       storage: {
-        provider: (scope: string) => {
-          const store = new FileRawStorage(join(dir, 'blocks', scope));
+        // One scope's blocks, key-value records and blob pieces; cadre-core closes nothing it is handed, so stop() does.
+        open: async (scope: string) => {
+          const store = fileNodeStorage(join(dir, 'blocks', scope));
           this.stores.push(store);
           return store;
         },
@@ -84,6 +91,8 @@ export class CliNode {
       network: {
         transports: [webSockets(), circuitRelayTransport()] as never,
         listenAddrs: this.opts.listen,
+        // A fixed port for the books' strand nodes, so a firewall or router can open it (needs a ws listen address).
+        ...(this.opts.strandPort ? { strandWsPort: this.opts.strandPort, strandWsListener: createSharedStrandWsListener() } : {}),
         relayAddrs: this.opts.relays,
         requireRelay: false,
         // Plain ws://, loopback and LAN addresses are fine to dial: Noise and the pinned peer id decide who answers.
@@ -96,6 +105,8 @@ export class CliNode {
       bootstrapPeers: { store: await FileBootstrapPeerStore.open(nodeDir, partyId) },
       enrolledMachines: { store: await FileEnrolledMachineStore.open(nodeDir, partyId) },
       strandNetworkState: { store: await FileStrandNetworkStateStore.open(nodeDir, partyId) },
+      // Each strand node rebinds the port it last used, so the addresses other devices hold survive a restart.
+      strandListenPorts: { store: await FileStrandListenPortStore.open(nodeDir, partyId) },
     };
     const node = new CadreNode(config);
     await node.start();
@@ -184,21 +195,41 @@ export class CliNode {
     const node = this.running;
     const deadline = Date.now() + this.opts.waitMs;
     let instance = node.getStrands().get(strandId);
-    while (!instance) {
-      const row = node.getDiscoveredStrands().get(strandId);
-      if (row) {
-        instance = await node.addStrand({ strandRow: row, sAppConfig: BONUM_SAPP });
-        break;
+    try {
+      while (!instance) {
+        const row = node.getDiscoveredStrands().get(strandId);
+        if (row) {
+          instance = await node.addStrand({ strandRow: row, sAppConfig: BONUM_SAPP });
+          break;
+        }
+        if (Date.now() > deadline) {
+          throw new CliError(EXIT.unavailable, `the books' strand ${strandId} was not offered within ${this.opts.waitMs / 1000}s`);
+        }
+        await new Promise((r) => setTimeout(r, 250));
+        instance = node.getStrands().get(strandId);
       }
-      if (Date.now() > deadline) {
-        throw new CliError(EXIT.unavailable, `the books' strand ${strandId} was not offered within ${this.opts.waitMs / 1000}s`);
+      if (instance.status !== 'active') {
+        instance = await node.whenStrandWritable(strandId, { timeoutMs: Math.max(1000, deadline - Date.now()) });
       }
-      await new Promise((r) => setTimeout(r, 250));
-      instance = node.getStrands().get(strandId);
-    }
-    if (instance.status !== 'active') {
-      instance = await node.whenStrandWritable(strandId, { timeoutMs: Math.max(1000, deadline - Date.now()) });
+    } catch (e) {
+      throw attachError(e, this.opts.waitMs / 1000);
     }
     return instance;
   }
+}
+
+/** What a failed attach means for the user: cadre-core's seat errors carry their remedy; a timeout says what it waited for. */
+function attachError(e: unknown, waitSeconds: number): unknown {
+  if (e instanceof StrandSeatUnobtainableError) {
+    return new CliError(EXIT.unavailable, `this device can't write the books (${e.reason}): ${e.message}`);
+  }
+  if (e instanceof StrandAwaitingFirstSyncError) {
+    const what = {
+      'awaiting-member': 'no other device holding the books could be reached',
+      'first-sync': 'the books were still arriving from another device',
+      seat: 'this device was still waiting to be admitted to the books',
+    }[e.phase];
+    return new CliError(EXIT.unavailable, `the books weren't ready within ${waitSeconds}s: ${what}. Try again, or raise --wait`);
+  }
+  return e;
 }

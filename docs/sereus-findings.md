@@ -87,7 +87,7 @@ entries, so every commit leaves the books balanced).
 fails **while staging** ("insert failed: the transaction staged so far encodes to at least 7864670 bytes … split
 it"), after 4 s and 0.5 GB instead of a late `BlockTooLargeError`. Bonum keeps its batching: the limit is the contract.
 
-### S8 — FileRawStorage: the commit that crosses `checkpointBytes` waits for the whole checkpoint  ✅ [optimystic#62](https://github.com/gotchoices/Optimystic/issues/62) (fixed in 1.28; the issue is still open)
+### S8 — FileRawStorage: the commit that crosses `checkpointBytes` waits for the whole checkpoint  📮 [optimystic#62](https://github.com/gotchoices/Optimystic/issues/62) (improved in 1.28; a checkpoint that falls behind still slows commits on 1.34)
 **Diagnosed (2026-11-13, optimystic 1.27.0):** the stall follows the write log's checkpoint. There's none on
 `MemoryRawStorage`, and it is the same with `transactor: 'local'`. It moves with `checkpointBytes` (16 MiB default →
 every ~38 commits; 4 MiB → shorter and ~4× as often; 64 MiB → none within 120 commits, but commits slow to 1–1.7 s as
@@ -111,6 +111,13 @@ Commits 2–4 of some runs also wait ~2 s each.
 **Meanwhile:** nothing to do in Bonum. It adds seconds to large syncs.
 **Fixed (optimystic 1.29.1, re-run 2026-11-24):** `commit-latency.mjs 60 50`: median 145 ms, p90 197 ms, max 289 ms,
 no commit over 2 s (was 4–9 s stalls). The issue is still open upstream; say so on it when convenient.
+**Re-run for the maintainer (optimystic 1.34.0, 2026-12-16), `commit-latency.mjs 120 50`:** the one long stall is
+gone, but a checkpoint that falls behind still slows a run of commits. Default 16 MiB: median 190–210 ms; commits
+#82–93 take 1.0–2.5 s each at 100–200 ms CPU (max 1.6–3.5 s across three runs, depending on load), with
+`checkpoint-behind` logged: "the log … reached 16916468 bytes … while the checkpoint before it had synced 155 of 1306
+paths". 4 MiB: median 1.4 s, 34 of 120 over 2 s (load 16 during the run). 64 MiB: median 155 ms, max 215 ms, none
+over 2 s. So the checkpoint's one-file-at-a-time sync is slower than the commits on this Mac. A reply to #62 is
+drafted, pending Kyle's approval.
 
 ### S9 — Every block a commit touches stores its own full copy of the commit's proof  ✅ [optimystic#60](https://github.com/gotchoices/Optimystic/issues/60) (fixed in 1.28)
 **Seen:** mirroring Kyle.gnucash into a solo strand in batched commits (~1 MiB of rows each; 18,414 txns / 38,310
@@ -151,6 +158,7 @@ transports. Sereus ships that for React Native as `@serfab/cadre-rn`, but for th
 (`apps/web/src/lib/data/production/sereus/`, with attribution), as Sereus Chat's web target would. **Ask:** publish
 it as a package (`@serfab/cadre-web`?), so web apps don't each fork the reference app's storage names and durability
 choices.
+**Still unpackaged at Sereus 2.5 (2026-12-16);** the reference app's glue changed again in 1.25 (node storage) and Bonum re-synced it by hand. The new `@serfab/cadre-client` (UI-less cadre management) is the natural home to propose.
 **Agreed with Kyle (2026-11-14): worth proposing.** When it is proposed, first survey the other `ser/` apps with web
 versions (erp is the prime candidate) for their own copies of this glue, and name in the proposal which apps should
 adopt the common module.
@@ -161,15 +169,12 @@ swap its copy) and chat's planned web target. **A second candidate surfaced:** a
 over cadre-core's file stores, owner genesis, closing block stores on stop). Bonum's CLI (`apps/cli/src/node.ts`),
 chat's serchat (`apps/cli/src/host.ts`) and erp's server each build one today. Worth proposing together.
 
-### S11 — FileRawStorage writes a commit's files one at a time  🔎 (not filed; measure on Linux first)
-**Seen (optimystic 1.29.1, 2026-11-24):** mirroring Kyle.gnucash into a solo strand now fits on disk (S9 fixed), but
-each ~1 MiB commit still takes minutes at 1–5% CPU. `node test/stack/commit-fsyncs.mjs 500 4 1` with `FSOPS=1`
-(bare stack, either transactor) shows where the time goes: a 500-row commit (72 block files) took 20 s, of which
-`writeFile` 432× = 15 s and `mkdir` 432× = 3.8 s, all in sequence; fsync only 6× = 0.3 s; CPU 0.9 s. The loop is
-`FileWriteLog.applyBatch`: `mkdir` then `writeFile` for each entry, awaited one by one.
-**But it's mostly this Mac:** a plain `mkdir` + `writeFile` of 8 KB costs 22–38 ms here in sequence (4.9–9 ms when
-issued concurrently), where a typical Linux SSD takes well under 1 ms. So commit time ≈ files written × per-file
-latency, and this machine's latency is unusually high. On the Linux server the same commit should take seconds.
-**Possible ask, if Linux is slow too:** apply a batch's entries concurrently (bounded), and skip `mkdir` for
-directories already known to exist; 4–5× here.
-**Meanwhile:** nothing in Bonum. Measure the mirror on the Linux server before filing.
+### S11 — FileRawStorage writes a commit's files one at a time  🔎 (not filed; probably not worth it)
+**Seen (optimystic 1.29.1, 2026-11-24):** mirroring Kyle.gnucash into a solo strand took 61 min at 1–5% CPU.
+`commit-fsyncs.mjs 500 4 1` with `FSOPS=1` put the time in `FileWriteLog.applyBatch`'s `mkdir` + `writeFile` per
+entry, awaited one by one: 432 writes = 15 s of a 20 s commit, while a plain small-file create cost 22–38 ms here.
+**Re-measured (optimystic 1.34.0, 2026-12-16):** the same probe (`file-create-cost.mjs`) now gives 0.5–0.7 ms per
+file in sequence and fsync about 1 ms, and the whole mirror took **31 min** (1.0 GB, 2.6 GB peak RSS). The November
+figures came from a disk saturated by other jobs at the time, not from the stack. `applyBatch` is still sequential
+(unchanged through 1.34), so concurrency would still help somewhat, but it is not the bottleneck it looked like.
+**Meanwhile:** nothing to file. Re-check on the Linux server's first sync.

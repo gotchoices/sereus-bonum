@@ -12,14 +12,14 @@ import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { Database } from '@quereus/quereus';
 import { connectToStrand } from '@serfab/quereus-plugin-sereus';
-import { FileRawStorage } from '@optimystic/db-p2p-storage-fs';
+import { fileNodeStorage } from '@optimystic/db-p2p-storage-fs';
 
 const sizes = process.argv.slice(2).map(Number).filter((n) => n > 0);
 const ROW_BYTES = 1024;
 
 for (const mib of sizes.length ? sizes : [1, 4, 10]) {
   const dir = mkdtempSync(join(tmpdir(), 'bonum-large-txn-'));
-  const storage = new FileRawStorage(dir);
+  const storage = fileNodeStorage(dir);
   const db = new Database();
   const strand = await connectToStrand(db, {
     strandId: randomUUID(), storage, transactor: process.env.TRANSACTOR ?? 'network',

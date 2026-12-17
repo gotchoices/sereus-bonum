@@ -49,7 +49,7 @@ the books remain on your other devices.
 
 | Path | What |
 |---|---|
-| `profile.json` | Store kind (`local` or `strand`), party and strand ids, relays, listen addresses |
+| `profile.json` | Store kind (`local` or `strand`), party and strand ids, relays, listen addresses, strand port |
 | `books.yaml` | The GnuCash sync configuration (below) |
 | `keys/` | Node identity and owner keys (mode 0600). Anyone holding them can act as you |
 | `data/` | The books: a LevelDB database (`local`) or block storage per scope (`strand`) |
@@ -144,7 +144,7 @@ snapshot doesn't change.
 | `devices` | Your cadre's machines: `row  peerId  self  trusted  kind  lastSeen`, kind `always-on` or `device` (`trusted` is blank for this device itself) |
 | `invite-device [--uses <n>] [--hours <h>]` | Print a device invitation (one use, 24 hours by default) for another of your devices to join your cadre. This device must be reachable (`listen` or a relay), and online when it is redeemed |
 | `owner-keys` | List the party's owner keys: `row  key  label  heldHere  trusted`. Later: `export` / `import` |
-| `listen [<multiaddr>… \| none]` | Where this device accepts connections, e.g. `/ip4/0.0.0.0/tcp/4002/ws`. Without one, other devices reach it only through a relay |
+| `listen [<multiaddr>… \| none] [--strand-port <n> \| none]` | Where this device accepts connections, e.g. `/ip4/0.0.0.0/tcp/4002/ws`. Without one, other devices reach it only through a relay. `--strand-port`: the one WebSocket port the books' strand nodes listen on (needs a `/ws` listen address), so a firewall or router can open it; without it each strand picks a port, remembered across restarts. Prints `kind  address` rows (`listen`, `strandPort`). Takes effect at the node's next start |
 | `relays [add <addr> \| remove <addr>]` | The relays this node uses to be reachable |
 | `serve` | Keep this device online for the cadre until interrupted, as an always-on member (other devices list it as Always-on). While it runs, the profile's other commands are handed to it over a socket (one at a time, in the caller's working directory) |
 | `service [--system] [--user <name>]` | Print a systemd template unit, `bonum@.service`: one instance per profile (`bonum@home`), user-level or system-level. Steps: [docs/deploy-linux.md](../../../docs/deploy-linux.md) | Later: other commands handed to it while it runs, and a systemd unit (`bonum service`) |

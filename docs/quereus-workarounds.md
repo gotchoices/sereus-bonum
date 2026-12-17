@@ -15,9 +15,10 @@ are in one of those, we've given the feedback that helps and we stop poking.
 - Upstream issues: [quereus#30](https://github.com/gotchoices/quereus/issues/30),
   [quereus#31](https://github.com/gotchoices/quereus/issues/31); earlier reports `tmp/quereus-*.md`
 
-**Currently on:** `@quereus/quereus` **5.6.1** · `@quereus/store` 5.6.1 · `@quereus/plugin-indexeddb`
-5.6.1 · `@optimystic/db-*` 1.29.1 · `@serfab/cadre-core` 1.24.0 · `p2p-fret` 1.3.0
-(2026-11-24: on 5.6.1 every tripwire still holds, so no workaround could retire.)
+**Currently on:** `@quereus/quereus` **6.3.0** · `@quereus/store` 6.3.0 · `@quereus/plugin-indexeddb`
+6.3.0 · `@optimystic/db-*` 1.34.0 · `@serfab/cadre-core` 2.5.0 · `p2p-fret` 1.3.0
+(2026-12-16: on 6.3.0 every tripwire still holds; #30/#35/#36/#37 are all still open upstream, so no workaround
+could retire.)
 **Last reviewed:** 2026-11-11 — on 5.4, **W5's `max_entry_date` retired** (5.1 backward index walk) and **W4's
 full-scan read retired** (natural range now a primary-key prefix seek); both behind revert guards (schema v9). Open upstream: #30 (tracked under #35), #35, #36 (LIMIT half shipped in 5.4 — verified 205→8 ms; index-only half open), #37;
 #32/#33 fixed in 4.26 but didn't bite our store schema.
